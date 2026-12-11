@@ -68,7 +68,10 @@
     @Test("AttributedString(adaptiveImageGlyph:) round-trips through NSTextView on macOS")
     func bridgeRendersInNSTextView() throws {
       let glyph = try sampleGlyph()
-      let bridged = NSAttributedString(try #require(AttributedString(adaptiveImageGlyph: glyph)))
+      // Size the bridged glyph like the blank baseline (40 pt), so the comparison does not depend
+      // on the default font size or on the display's backing scale (CI runners render at 1x).
+      let bridged = NSMutableAttributedString(try #require(AttributedString(adaptiveImageGlyph: glyph)))
+      bridged.addAttribute(.font, value: NSFont.systemFont(ofSize: 40), range: NSRange(location: 0, length: bridged.length))
       let blank = renderPixels(NSAttributedString(string: "\u{FFFC}",
         attributes: [.font: NSFont.systemFont(ofSize: 40)]))
       let withGlyph = renderPixels(bridged)
