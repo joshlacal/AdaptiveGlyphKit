@@ -22,7 +22,7 @@ API reference (DocC): <https://joshlacal.github.io/AdaptiveGlyphKit/>. Build it 
 
 ## Installation
 
-Add the package with a library-compatible version range:
+Use Swift 6 or later. To install the 0.1 release line, add this dependency to your Swift package:
 
 ```swift
 dependencies: [
@@ -177,4 +177,4 @@ fallback text. Never assume glyph construction is guaranteed.
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Choose either the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE) for the current source.
