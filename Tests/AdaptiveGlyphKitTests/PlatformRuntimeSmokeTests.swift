@@ -5,7 +5,7 @@
 
   @Suite("Platform runtime smoke")
   struct PlatformRuntimeSmokeTests {
-    @Test("forges, consumes, and bridges on this runtime")
+    @Test("forges, consumes, and bridges on this runtime", .requiresHEICEncoder)
     func forgeConsumeRuntimeSmoke() throws {
       let source = EncodingTestFixtures.solidImage(width: 192, height: 128)
       let content = try AdaptiveImageGlyphForge.makeImageContent(

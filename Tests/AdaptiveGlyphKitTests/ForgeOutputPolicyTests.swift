@@ -5,7 +5,7 @@ import Testing
 #if !os(watchOS)
 @Suite("Forge output policy")
 struct ForgeOutputPolicyTests {
-  @Test("512-pixel high-entropy content is consumable when returned")
+  @Test("512-pixel high-entropy content is consumable when returned", .requiresHEICEncoder)
   func highEntropy512() throws {
     let image = EncodingTestFixtures.deterministicNoiseImage(size: 512, seed: 0xA11CE)
     let content = try AdaptiveImageGlyphForge.makeImageContent(
@@ -25,7 +25,7 @@ struct ForgeOutputPolicyTests {
     }
   }
 
-  @Test("1,024-pixel high-entropy input never escapes the consumer policy")
+  @Test("1,024-pixel high-entropy input never escapes the consumer policy", .requiresHEICEncoder)
   func highEntropy1024() {
     let image = EncodingTestFixtures.deterministicNoiseImage(size: 1_024, seed: 0xB10E)
     do {

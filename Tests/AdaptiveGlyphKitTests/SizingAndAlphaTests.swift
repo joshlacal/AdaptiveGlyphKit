@@ -14,7 +14,7 @@ struct SizingAndAlphaTests {
 
   /// Forged glyph content must keep an alpha channel and a transparent corner —
   /// emoji have transparent backgrounds, so a flattened box would be a bug.
-  @Test("forged content preserves transparency")
+  @Test("forged content preserves transparency", .requiresHEICEncoder)
   func preservesAlpha() throws {
     // samplePNG() draws a blue circle on a transparent background.
     let content = try AdaptiveImageGlyphForge.makeImageContent(
@@ -40,7 +40,7 @@ struct SizingAndAlphaTests {
 
   #if os(iOS)
     /// One representation should scale to different point sizes (not just inline).
-    @Test("a single representation scales across point sizes")
+    @Test("a single representation scales across point sizes", .requiresHEICEncoder)
     @MainActor
     func scalesAcrossSizes() throws {
       let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(

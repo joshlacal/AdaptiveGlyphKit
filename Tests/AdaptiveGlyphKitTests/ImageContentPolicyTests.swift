@@ -124,7 +124,7 @@ struct ImageContentPolicyTests {
   }
 
   #if !os(watchOS)
-  @Test("accepts exactly eight representations")
+  @Test("accepts exactly eight representations", .requiresHEICEncoder)
   func acceptsEightRepresentations() throws {
     let data = try Self.adaptiveGlyphContent(
       representationSizes: Array(repeating: (width: 128, height: 128), count: 8))
@@ -137,7 +137,7 @@ struct ImageContentPolicyTests {
     #expect(AdaptiveImageGlyphContentValidator.accepts(data))
   }
 
-  @Test("accepts exactly the cumulative pixel limit")
+  @Test("accepts exactly the cumulative pixel limit", .requiresHEICEncoder)
   func acceptsExactCumulativePixelLimit() throws {
     let data = try Self.adaptiveGlyphContent(
       representationSizes: Array(repeating: (width: 512, height: 512), count: 4))
@@ -154,7 +154,7 @@ struct ImageContentPolicyTests {
     #expect(AdaptiveImageGlyphContentValidator.accepts(data))
   }
 
-  @Test("accepts one 1024 by 1024 representation end to end")
+  @Test("accepts one 1024 by 1024 representation end to end", .requiresHEICEncoder)
   func acceptsSingleMaximumDimensionEndToEnd() throws {
     let data = try Self.adaptiveGlyphContent(
       representationSizes: [(width: 1_024, height: 1_024)])

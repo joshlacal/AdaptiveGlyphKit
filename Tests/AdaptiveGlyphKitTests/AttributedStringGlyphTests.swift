@@ -16,7 +16,7 @@ struct AttributedStringGlyphTests {
         accessibilityDescription: "sample"))
   }
 
-  @Test("uses the object-replacement character as its single glyph run")
+  @Test("uses the object-replacement character as its single glyph run", .requiresHEICEncoder)
   func usesObjectReplacementCharacter() throws {
     let s = try #require(AttributedString(adaptiveImageGlyph: try sampleGlyph()))
     #expect(String(s.characters) == "\u{FFFC}")
@@ -31,7 +31,7 @@ struct AttributedStringGlyphTests {
     #expect(String(s.characters) == ":blobcat:")
   }
 
-  @Test("convenience produces a glyph run on success")
+  @Test("convenience produces a glyph run on success", .requiresHEICEncoder)
   func convenienceProducesGlyph() {
     let s = AttributedString.adaptiveImageGlyph(
       from: AdaptiveImageGlyphForgeTests.samplePNG(),
@@ -52,7 +52,7 @@ struct AttributedStringGlyphTests {
   }
 
   #if !os(watchOS)
-  @Test("pre-forged convenience produces a glyph run on success")
+  @Test("pre-forged convenience produces a glyph run on success", .requiresHEICEncoder)
   func preForgedConvenienceProducesGlyph() throws {
     let content = try AdaptiveImageGlyphForge.makeImageContent(
       imageData: AdaptiveImageGlyphForgeTests.samplePNG(),
@@ -68,7 +68,7 @@ struct AttributedStringGlyphTests {
   // ImageRenderer rasterizes adaptive image glyphs on iOS but not on macOS;
   // macOS rendering is covered by `AppKitRenderTests` (NSTextView) instead.
   #if os(iOS)
-    @Test("SwiftUI Text renders the glyph inline")
+    @Test("SwiftUI Text renders the glyph inline", .requiresHEICEncoder)
     func rendersInSwiftUIText() throws {
       let glyphString = try #require(AttributedString(adaptiveImageGlyph: try sampleGlyph()))
       let plain = coloredPixels(of: Text(AttributedString("\u{FFFC}")).font(.system(size: 40)))

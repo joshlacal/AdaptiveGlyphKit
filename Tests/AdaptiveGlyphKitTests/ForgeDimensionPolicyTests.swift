@@ -24,7 +24,7 @@ struct ForgeDimensionPolicyTests {
     #expect(AdaptiveImageGlyphForge.normalizedPixelDimension(input) == expected)
   }
 
-  @Test("both Data and CGImage inputs honor the same 1,024-pixel ceiling")
+  @Test("both Data and CGImage inputs honor the same 1,024-pixel ceiling", .requiresHEICEncoder)
   func boundsBothPaths() throws {
     let source = EncodingTestFixtures.solidImage(width: 2_048, height: 1_536)
     let png = try EncodingTestFixtures.pngData(from: source)
