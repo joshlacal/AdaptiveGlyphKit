@@ -33,7 +33,7 @@ struct AdaptiveImageGlyphForgeTests {
     return out as Data
   }
 
-  @Test("forges an accepted glyph and round-trips the identifier")
+  @Test("forges an accepted glyph and round-trips the identifier", .requiresHEICEncoder)
   func forgesAcceptedGlyphWithIdentifier() throws {
     let id = "6C7E1A2B-0000-4AAA-8BBB-1234567890AB"
     let glyph = try #require(
@@ -42,7 +42,7 @@ struct AdaptiveImageGlyphForgeTests {
     #expect(glyph.contentIdentifier == id)
   }
 
-  @Test("round-trips the accessibility description into contentDescription")
+  @Test("round-trips the accessibility description into contentDescription", .requiresHEICEncoder)
   func roundTripsDescription() throws {
     let glyph = try #require(
       AdaptiveImageGlyphForge.makeGlyph(
@@ -68,7 +68,7 @@ struct AdaptiveImageGlyphForgeTests {
     }
   }
 
-  @Test("forges from a CGImage directly")
+  @Test("forges from a CGImage directly", .requiresHEICEncoder)
   func forgesFromCGImage() throws {
     let source = try #require(CGImageSourceCreateWithData(Self.samplePNG() as CFData, nil))
     let cg = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
@@ -81,7 +81,7 @@ struct AdaptiveImageGlyphForgeTests {
     #expect(glyph.contentIdentifier == id)
   }
 
-  @Test("cached image content round-trips through makeGlyph(imageContent:)")
+  @Test("cached image content round-trips through makeGlyph(imageContent:)", .requiresHEICEncoder)
   func imageContentRoundTrips() throws {
     let id = "AAAA1111-0000-4BBB-8CCC-DDDDEEEEFFFF"
     let content = try AdaptiveImageGlyphForge.makeImageContent(
@@ -91,7 +91,7 @@ struct AdaptiveImageGlyphForgeTests {
     #expect(glyph.contentDescription == "desc")
   }
 
-  @Test("downsamples oversized images to the pixel cap")
+  @Test("downsamples oversized images to the pixel cap", .requiresHEICEncoder)
   func downsamplesLargeImages() throws {
     let big = Self.samplePNG(size: 2048)
     let content = try AdaptiveImageGlyphForge.makeImageContent(
@@ -112,7 +112,7 @@ struct AdaptiveImageGlyphForgeTests {
     #expect(AdaptiveImageGlyphForge.makeGlyph(imageContent: Self.samplePNG()) == nil)
   }
 
-  @Test("non-finite / overflowing maximumDimension does not trap")
+  @Test("non-finite / overflowing maximumDimension does not trap", .requiresHEICEncoder)
   func nonFiniteMaximumDimension() throws {
     for dim in [CGFloat.infinity, .greatestFiniteMagnitude, .nan] {
       let data = try AdaptiveImageGlyphForge.makeImageContent(
