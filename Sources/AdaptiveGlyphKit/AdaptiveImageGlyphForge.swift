@@ -115,11 +115,6 @@ public enum AdaptiveImageGlyphForge {
     else {
       throw GlyphForgeError.encodingFailed
     }
-    let out = NSMutableData()
-    guard let dest = CGImageDestinationCreateWithData(
-      out, UTType.heic.identifier as CFString, 1, nil) else {
-      throw GlyphForgeError.encodingFailed
-    }
     // TIFF DocumentName is the field NSAdaptiveImageGlyph reads as its
     // contentIdentifier and requires for acceptance; ImageDescription becomes
     // the contentDescription.
@@ -128,9 +123,17 @@ public enum AdaptiveImageGlyphForge {
       tiff[kCGImagePropertyTIFFImageDescription] = accessibilityDescription
     }
     let properties: [CFString: Any] = [kCGImagePropertyTIFFDictionary: tiff]
-    CGImageDestinationAddImage(dest, image, properties as CFDictionary)
-    guard CGImageDestinationFinalize(dest) else { throw GlyphForgeError.encodingFailed }
-    return try validatedEncodedOutput(out as Data)
+    let encoded = try HEICEncodingGate.withExclusiveEncoding { () throws -> Data in
+      let out = NSMutableData()
+      guard let dest = CGImageDestinationCreateWithData(
+        out, UTType.heic.identifier as CFString, 1, nil) else {
+        throw GlyphForgeError.encodingFailed
+      }
+      CGImageDestinationAddImage(dest, image, properties as CFDictionary)
+      guard CGImageDestinationFinalize(dest) else { throw GlyphForgeError.encodingFailed }
+      return out as Data
+    }
+    return try validatedEncodedOutput(encoded)
   }
 
   // MARK: Glyphs (nil on any failure)

@@ -28,27 +28,31 @@ struct ImageContentPolicyTests {
   private static func adaptiveGlyphContent(
     representationSizes: [(width: Int, height: Int)]
   ) throws -> Data {
-    let output = NSMutableData()
-    let destination = try #require(
-      CGImageDestinationCreateWithData(
-        output,
-        UTType.heic.identifier as CFString,
-        representationSizes.count,
-        nil))
     let properties: [CFString: Any] = [
       kCGImagePropertyTIFFDictionary: [
         kCGImagePropertyTIFFDocumentName: GlyphFixture.identifier,
         kCGImagePropertyTIFFImageDescription: GlyphFixture.accessibilityDescription,
       ] as [CFString: Any]
     ]
-    for size in representationSizes {
-      CGImageDestinationAddImage(
-        destination,
-        try blueCircle(width: size.width, height: size.height),
-        properties as CFDictionary)
+    let images = try representationSizes.map {
+      try blueCircle(width: $0.width, height: $0.height)
     }
-    try #require(CGImageDestinationFinalize(destination))
-    return output as Data
+    // Share the package's encoding gate: this helper encodes HEIC while the
+    // forge tests encode on other threads.
+    return try HEICEncodingGate.withExclusiveEncoding { () throws -> Data in
+      let output = NSMutableData()
+      let destination = try #require(
+        CGImageDestinationCreateWithData(
+          output,
+          UTType.heic.identifier as CFString,
+          images.count,
+          nil))
+      for image in images {
+        CGImageDestinationAddImage(destination, image, properties as CFDictionary)
+      }
+      try #require(CGImageDestinationFinalize(destination))
+      return output as Data
+    }
   }
   #endif
 
