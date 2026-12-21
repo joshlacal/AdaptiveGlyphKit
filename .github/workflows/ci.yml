@@ -46,8 +46,8 @@ jobs:
         run: bash Scripts/build-platform-sdks.sh
 
   newest-stable:
-    # The newest Xcode belongs on the newest host. On the macOS 15 image the
-    # iOS 26 simulator hangs inside its HEVC encoder on the first HEIC encode.
+    # The newest stable Xcode ships on the newest image (Xcode 26.6 on
+    # macos-26; macos-15 tops out at 26.3).
     runs-on: macos-26
     timeout-minutes: 90
     steps:
