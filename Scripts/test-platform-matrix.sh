@@ -165,10 +165,63 @@ strict_settings=(
   SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
 )
 
+# Every xcodebuild invocation runs under a watchdog. A test host that stops
+# making progress (for example a blocked image encoder inside the simulator)
+# otherwise holds the job until the CI timeout cancels it, which records no
+# result and no evidence. On expiry the watchdog samples every live test host,
+# writes the stacks next to the result bundles, prints them, and fails the lane.
+step_timeout_seconds=${PLATFORM_STEP_TIMEOUT_SECONDS:-1200}
+[[ "$step_timeout_seconds" =~ ^[1-9][0-9]*$ ]] || {
+  echo "PLATFORM_STEP_TIMEOUT_SECONDS must be a positive integer" >&2
+  exit 64
+}
+
+sample_test_hosts() {
+  local label=$1
+  local pid
+  local found=0
+  for pid in $(/usr/bin/pgrep -x xctest || true); do
+    found=1
+    local sample_file="$RESULT_DIRECTORY/results/$label-hang-xctest-$pid.txt"
+    /usr/bin/sample "$pid" 10 -file "$sample_file" >/dev/null 2>&1 || true
+    if [[ -s "$sample_file" ]]; then
+      echo "::group::Stacks of hung test host $pid ($label)"
+      cat "$sample_file"
+      echo "::endgroup::"
+    fi
+  done
+  if [[ $found -eq 0 ]]; then
+    echo "No xctest process was running when $label timed out" >&2
+  fi
+}
+
+run_with_watchdog() {
+  local label=$1
+  shift
+  "$@" &
+  local command_pid=$!
+  local started=$SECONDS
+  while kill -0 "$command_pid" 2>/dev/null; do
+    if (( SECONDS - started >= step_timeout_seconds )); then
+      echo "::error::$label made no exit within ${step_timeout_seconds}s; sampling test hosts" >&2
+      sample_test_hosts "$label"
+      kill -TERM "$command_pid" 2>/dev/null || true
+      /usr/bin/pkill -TERM -x xctest 2>/dev/null || true
+      sleep 10
+      kill -KILL "$command_pid" 2>/dev/null || true
+      /usr/bin/pkill -KILL -x xctest 2>/dev/null || true
+      wait "$command_pid" 2>/dev/null || true
+      return 124
+    fi
+    sleep 5
+  done
+  wait "$command_pid"
+}
+
 run_full_test() {
   local lane=$1
   local destination=$2
-  /usr/bin/xcodebuild test \
+  run_with_watchdog "$lane-full-test" /usr/bin/xcodebuild test \
     -scheme AdaptiveGlyphKit \
     -configuration Debug \
     -destination "$destination" \
@@ -182,7 +235,7 @@ run_smoke_test() {
   local destination=$2
   local derived_data="$RESULT_DIRECTORY/derived-data/$lane"
 
-  /usr/bin/xcodebuild build-for-testing \
+  run_with_watchdog "$lane-build-for-testing" /usr/bin/xcodebuild build-for-testing \
     -scheme AdaptiveGlyphKit \
     -configuration Debug \
     -destination "$destination" \
@@ -190,7 +243,7 @@ run_smoke_test() {
     -resultBundlePath "$RESULT_DIRECTORY/results/$lane-build-for-testing.xcresult" \
     "${strict_settings[@]}"
 
-  /usr/bin/xcodebuild test-without-building \
+  run_with_watchdog "$lane-runtime-smoke" /usr/bin/xcodebuild test-without-building \
     -scheme AdaptiveGlyphKit \
     -configuration Debug \
     -destination "$destination" \

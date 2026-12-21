@@ -43,17 +43,7 @@ jobs:
             -Xswiftc -warnings-as-errors
       - name: Build every supported platform in Release
         shell: bash
-        run: |
-          for destination in \
-            'generic/platform=iOS Simulator' \
-            'platform=macOS,variant=Mac Catalyst' \
-            'generic/platform=tvOS Simulator' \
-            'generic/platform=visionOS Simulator' \
-            'generic/platform=watchOS Simulator'; do
-            /usr/bin/xcodebuild build -scheme AdaptiveGlyphKit -configuration Release \
-              -destination "$destination" \
-              SWIFT_STRICT_CONCURRENCY=complete SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
-          done
+        run: bash Scripts/build-platform-sdks.sh
 
   newest-stable:
     runs-on: macos-15
@@ -83,7 +73,16 @@ jobs:
         shell: bash
         run: |
           result_dir="$(mktemp -d /tmp/adaptiveglyphkit-platform-results.XXXXXX)"
+          echo "PLATFORM_RESULT_DIR=$result_dir" >> "$GITHUB_ENV"
           bash Scripts/test-platform-matrix.sh "$result_dir"
+      - name: Upload platform matrix evidence
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: platform-matrix-${{ github.job }}-${{ github.run_attempt }}
+          path: ${{ env.PLATFORM_RESULT_DIR }}/results
+          if-no-files-found: ignore
+          retention-days: 14
 
   watchos:
     runs-on: macos-15
