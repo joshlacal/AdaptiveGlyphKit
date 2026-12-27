@@ -39,7 +39,17 @@ jobs:
           test "$actual_xcode" = "16.0"
           test "$actual_build" = "16A242d"
           /usr/bin/xcodebuild -version
+          xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          test -n "$xcode_version"
+          echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
           /usr/bin/xcrun --find swift
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - name: Test Debug and Release on macOS
         shell: bash
         run: |
@@ -86,6 +96,16 @@ jobs:
           developer_dir="$(readlink -f "/Applications/$newest")/Contents/Developer"
           echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
           DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version
+          xcode_version=$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          test -n "$xcode_version"
+          echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - name: Test Debug and Release on macOS
         shell: bash
         run: |
@@ -140,6 +160,20 @@ jobs:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
       - uses: actions/checkout@v4
+      - name: Record Xcode version
+        shell: bash
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          test -n "$xcode_version"
+          echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - name: Verify fixture provenance
         shell: bash
         run: |

@@ -14,6 +14,7 @@ xcodebuild docbuild \
   -scheme "$SCHEME" \
   -destination "$DESTINATION" \
   -derivedDataPath .build/docs \
+  -clonedSourcePackagesDirPath .build/source-packages \
   -skipPackagePluginValidation \
   -quiet
 
