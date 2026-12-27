@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Publish DocC documentation to GitHub Pages.
+- Dual-license the package under MIT OR Apache-2.0.
+- Refresh installation and source licensing documentation.
+- Render bridged glyph test at the baseline 40 pt size.
+- Build supported platforms against bundled SDKs and bound hung test hosts in CI.
+- Publish GitHub Releases automatically from tag-triggered release workflows.
+
 ## 0.1.0 - 2026-07-16
 
 - Forge bounded adaptive image glyph content from Data and CGImage on iOS,
