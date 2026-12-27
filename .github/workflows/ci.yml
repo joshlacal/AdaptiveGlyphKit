@@ -13,6 +13,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format-lint:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint Swift formatting and style
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          files=()
+          while IFS= read -r -d '' file; do
+            files+=("$file")
+          done < <(find Package.swift Sources Tests Scripts -name '*.swift' ! -path 'Tests/CompileFixtures/*' -print0)
+          test "${#files[@]}" -gt 0
+          /usr/bin/xcrun swift format lint --strict --configuration .swift-format "${files[@]}"
+
   minimum-xcode:
     runs-on: macos-15
     timeout-minutes: 60

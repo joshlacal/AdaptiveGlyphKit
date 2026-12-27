@@ -175,6 +175,20 @@ may differ from system Genmoji at extreme sizes. All glyph builders return `nil`
 on rejection, and the high-level attributed-string functions return readable
 fallback text. Never assume glyph construction is guaranteed.
 
+## Development
+
+Enable the repository pre-commit hook to lint staged Swift files with the toolchain-native `swift format` before committing (files under `Tests/CompileFixtures/` are skipped automatically):
+
+```bash
+git config core.hooksPath .githooks
+```
+
+To auto-format files locally using `.swift-format`:
+
+```bash
+swift format format --in-place Package.swift Sources Tests/AdaptiveGlyphKitTests Scripts
+```
+
 ## License
 
 Choose either the [MIT license](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE) for the current source.
