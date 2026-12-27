@@ -1,0 +1,64 @@
+{
+  "owner": "joshlacal",
+  "ruleset": {
+    "name": "Protect main",
+    "target": "branch",
+    "enforcement": "active",
+    "conditions": {
+      "ref_name": {
+        "include": [
+          "~DEFAULT_BRANCH"
+        ],
+        "exclude": []
+      }
+    },
+    "bypass_actors": [
+      {
+        "actor_id": 5,
+        "actor_type": "RepositoryRole",
+        "bypass_mode": "pull_request"
+      }
+    ],
+    "pull_request": {
+      "dismiss_stale_reviews_on_push": true,
+      "require_code_owner_review": true,
+      "require_last_push_approval": false,
+      "required_approving_review_count": 1,
+      "required_review_thread_resolution": false
+    },
+    "strict_required_status_checks_policy": true,
+    "do_not_enforce_on_create": false,
+    "block_deletion": true,
+    "block_non_fast_forward": true
+  },
+  "repositories": [
+    {
+      "name": "AdaptiveGlyphKit",
+      "required_status_checks": [
+        "minimum-xcode",
+        "newest-stable",
+        "watchos",
+        "fixture-provenance",
+        "Build DocC site"
+      ]
+    },
+    {
+      "name": "BluemojiKit",
+      "required_status_checks": [
+        "Build DocC site"
+      ]
+    },
+    {
+      "name": "CatbirdBrand",
+      "required_status_checks": [
+        "Build DocC site"
+      ]
+    },
+    {
+      "name": "PetrelBluemoji",
+      "required_status_checks": [
+        "Build DocC site"
+      ]
+    }
+  ]
+}
