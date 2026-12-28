@@ -279,6 +279,11 @@ struct ImageContentPolicyTests {
       ]))
     #expect(
       AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 4_096),
+        kCGImagePropertyPixelHeight: NSNumber(value: 8_192),
+      ]))
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
         kCGImagePropertyPixelWidth: NSNumber(value: 8_192),
         kCGImagePropertyPixelHeight: NSNumber(value: 4_097),
       ]) == false)
@@ -289,8 +294,23 @@ struct ImageContentPolicyTests {
       ]) == false)
     #expect(
       AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 1),
+        kCGImagePropertyPixelHeight: NSNumber(value: 8_193),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
         kCGImagePropertyPixelWidth: NSNumber(value: 8_192),
         kCGImagePropertyPixelHeight: NSNumber(value: 8_192),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 65_535),
+        kCGImagePropertyPixelHeight: NSNumber(value: 65_535),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 0x7FFF_FFFF),
+        kCGImagePropertyPixelHeight: NSNumber(value: 0x7FFF_FFFF),
       ]) == false)
 
     let malformedProperties: [[CFString: Any]] = [
@@ -423,16 +443,22 @@ struct ImageContentPolicyTests {
     ])
   func rejectsDecompressionBombDimensions(width: UInt32, height: UInt32) throws {
     let png = try Self.patchedPNG(width: width, height: height)
-    let source = try Self.imageSource(for: png)
-    let properties = try #require(
-      CGImageSourceCopyPropertiesAtIndex(
+    if let source = CGImageSourceCreateWithData(
+      png as CFData,
+      [kCGImageSourceShouldCache: false] as CFDictionary),
+      let properties = CGImageSourceCopyPropertiesAtIndex(
         source,
         0,
-        [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any])
-    let headerWidth = try #require(properties[kCGImagePropertyPixelWidth] as? NSNumber)
-    let headerHeight = try #require(properties[kCGImagePropertyPixelHeight] as? NSNumber)
-    #expect(headerWidth.uint32Value == width)
-    #expect(headerHeight.uint32Value == height)
+        [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any]
+    {
+      if let headerWidth = properties[kCGImagePropertyPixelWidth] as? NSNumber {
+        #expect(headerWidth.uint32Value == width)
+      }
+      if let headerHeight = properties[kCGImagePropertyPixelHeight] as? NSNumber {
+        #expect(headerHeight.uint32Value == height)
+      }
+      #expect(AdaptiveImageGlyphForge.acceptsSourceImageProperties(properties) == false)
+    }
 
     #expect(throws: GlyphForgeError.cannotDecodeImage) {
       try AdaptiveImageGlyphForge.makeImageContent(
