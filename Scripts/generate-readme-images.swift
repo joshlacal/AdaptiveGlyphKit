@@ -1,5 +1,4 @@
 #!/usr/bin/env swift
-
 // Renders the README example images on macOS. Self-contained like
 // generate-test-fixtures.swift: it reproduces the minimal forged content shape
 // (HEIC + TIFF DocumentName) instead of importing the package, then renders
@@ -110,7 +109,9 @@ func forgedContent(_ image: CGImage) throws -> Data {
 // MARK: Offscreen TextKit 2 rendering (same technique as AppKitRenderTests)
 
 @MainActor
-func render(lines: [(text: String, pointSize: CGFloat)], glyph: NSAdaptiveImageGlyph, width: CGFloat)
+func render(
+  lines: [(text: String, pointSize: CGFloat)], glyph: NSAdaptiveImageGlyph, width: CGFloat
+)
   throws -> Data
 {
   let storage = NSMutableAttributedString()

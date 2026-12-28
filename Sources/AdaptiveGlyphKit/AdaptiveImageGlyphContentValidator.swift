@@ -30,10 +30,10 @@ enum AdaptiveImageGlyphContentValidator {
     }
 
     let count = CGImageSourceGetCount(source)
-    guard (1 ... maximumRepresentationCount).contains(count) else { return false }
+    guard (1...maximumRepresentationCount).contains(count) else { return false }
 
     var totalPixels = 0
-    for index in 0 ..< count {
+    for index in 0..<count {
       guard
         let properties = CGImageSourceCopyPropertiesAtIndex(
           source, index, options) as? [CFString: Any],

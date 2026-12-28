@@ -177,16 +177,40 @@ fallback text. Never assume glyph construction is guaranteed.
 
 ## Development
 
-Enable the repository pre-commit hook to lint staged Swift files with the toolchain-native `swift format` before committing (files under `Tests/CompileFixtures/` are skipped automatically):
+Run strict formatting and style checks locally with the toolchain-native `swift format` over the same hand-written file set enforced by CI (excluding `Tests/CompileFixtures/`):
 
 ```bash
-git config core.hooksPath .githooks
+bash Scripts/lint-swift-format.sh
 ```
 
-To auto-format files locally using `.swift-format`:
+To check only currently staged `.swift` files:
 
 ```bash
-swift format format --in-place Package.swift Sources Tests/AdaptiveGlyphKitTests Scripts
+bash Scripts/lint-swift-format.sh --staged
+```
+
+To auto-format hand-written files locally using `.swift-format`:
+
+```bash
+swift format format --in-place --configuration .swift-format Package.swift Sources Tests/AdaptiveGlyphKitTests Scripts
+```
+
+### Optional pre-commit hook
+
+An optional `.githooks/pre-commit` script is provided to run `Scripts/lint-swift-format.sh --staged` before each commit. Do not overwrite an existing `core.hooksPath` or replace an active hooks directory, as that would silently drop existing repository or machine-wide hooks.
+
+Instead, chain it from your existing `pre-commit` hook (for example `.git/hooks/pre-commit` or the `pre-commit` script in your active `core.hooksPath` directory):
+
+```bash
+"$(git rev-parse --show-toplevel)/.githooks/pre-commit"
+```
+
+If you do not have an existing `pre-commit` hook in this repository and do not use a global `core.hooksPath`, you can create an executable `.git/hooks/pre-commit` containing:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+"$(git rev-parse --show-toplevel)/.githooks/pre-commit"
 ```
 
 ## License
