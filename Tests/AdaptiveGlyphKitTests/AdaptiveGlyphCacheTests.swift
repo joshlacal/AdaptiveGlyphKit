@@ -194,7 +194,7 @@ struct AdaptiveGlyphCacheTests {
     #expect(await cache.imageContent(for: keyB) == nil)
   }
 
-  @Test("key differentiates by normalized maximumDimension and accessibilityDescription")
+  @Test("key differentiates by normalized maximumDimension, accessibilityDescription, and compressionQuality")
   func keyNormalization() {
     let key512 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 512)
     let key256 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 256)
@@ -205,6 +205,8 @@ struct AdaptiveGlyphCacheTests {
 
     #expect(key512 != key256)
     #expect(key512 != keyPreForged)
+    #expect(key512.compressionQuality == AdaptiveImageGlyphForge.defaultCompressionQuality)
+    #expect(keyPreForged.compressionQuality == nil)
     #expect(keyClampedA == keyClampedB)
     #expect(keyClampedA == keyInfinity)
 
@@ -236,6 +238,93 @@ struct AdaptiveGlyphCacheTests {
     #expect(keyDescAPadded.contentIdentifier == "cat")
     #expect(keyDescAPadded.accessibilityDescription == "blue cat")
     #expect(keyBlankDesc.accessibilityDescription == nil)
+
+    let keyDefaultQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128)
+    let keyNaNQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: .nan)
+    let keyLowQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: 0.3)
+    let keyMaxQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: 1.0)
+    let keyOverMaxQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: 1.5)
+    let keyZeroQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: 0.0)
+    let keyNegZeroQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: -0.0)
+    let keyUnderZeroQuality = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      compressionQuality: -0.5)
+
+    #expect(keyDefaultQuality == keyNaNQuality)
+    #expect(keyDefaultQuality != keyLowQuality)
+    #expect(keyDefaultQuality != keyMaxQuality)
+    #expect(keyLowQuality != keyMaxQuality)
+    #expect(keyMaxQuality == keyOverMaxQuality)
+    #expect(keyZeroQuality == keyNegZeroQuality)
+    #expect(keyZeroQuality == keyUnderZeroQuality)
+    #expect(keyZeroQuality.compressionQuality == 0.0)
+    #expect(keyMaxQuality.compressionQuality == 1.0)
+  }
+
+  @Test("cache separates entries with different normalized compressionQuality values")
+  func separatesEntriesByCompressionQuality() async throws {
+    let defaultPayload = try validFixtureData()
+    let lowQualityPayload = try distinctValidFixtureData(paddingBytes: 1)
+    let maxQualityPayload = try distinctValidFixtureData(paddingBytes: 2)
+    let cache = AdaptiveGlyphCache()
+
+    let defaultKey = AdaptiveGlyphCache.Key(
+      contentIdentifier: "quality-sep",
+      maximumDimension: 128)
+    let lowKey = AdaptiveGlyphCache.Key(
+      contentIdentifier: "quality-sep",
+      maximumDimension: 128,
+      compressionQuality: 0.3)
+    let maxKey = AdaptiveGlyphCache.Key(
+      contentIdentifier: "quality-sep",
+      maximumDimension: 128,
+      compressionQuality: 1.0)
+
+    #expect(await cache.insert(defaultPayload, for: defaultKey))
+    #expect(await cache.insert(lowQualityPayload, for: lowKey))
+    #expect(await cache.insert(maxQualityPayload, for: maxKey))
+    #expect(await cache.count == 3)
+
+    #expect(
+      await cache.imageContent(
+        for: "quality-sep",
+        maximumDimension: 128) == defaultPayload)
+    #expect(
+      await cache.imageContent(
+        for: "quality-sep",
+        maximumDimension: 128,
+        compressionQuality: .nan) == defaultPayload)
+    #expect(
+      await cache.imageContent(
+        for: "quality-sep",
+        maximumDimension: 128,
+        compressionQuality: 0.3) == lowQualityPayload)
+    #expect(
+      await cache.imageContent(
+        for: "quality-sep",
+        maximumDimension: 128,
+        compressionQuality: 1.5) == maxQualityPayload)
   }
 
   @Test("coalesces concurrent requests for the same key into a single produce call")

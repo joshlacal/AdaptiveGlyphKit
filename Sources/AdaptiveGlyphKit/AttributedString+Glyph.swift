@@ -72,7 +72,7 @@ public extension AttributedString {
   static func adaptiveImageGlyph(
     imageContent: Data,
     fallback: String,
-    cache: AdaptiveGlyphCache? = nil
+    cache: AdaptiveGlyphCache?
   ) async -> AttributedString {
     guard
       !Task.isCancelled,
@@ -126,6 +126,8 @@ public extension AttributedString {
   ///   - accessibilityDescription: Accessibility text for the glyph.
   ///   - fallback: Text to render if a glyph can't be produced.
   ///   - maximumDimension: Longer-edge pixel cap for the source image.
+  ///   - compressionQuality: Lossy HEIC compression quality (`0.0...1.0`),
+  ///     defaulting to ``AdaptiveImageGlyphForge/defaultCompressionQuality``.
   @available(
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
@@ -135,14 +137,16 @@ public extension AttributedString {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     fallback: String,
-    maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension
+    maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension,
+    compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality
   ) -> AttributedString {
     guard
       let glyph = AdaptiveImageGlyphForge.makeGlyph(
         imageData: imageData,
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
-        maximumDimension: maximumDimension),
+        maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality),
       let run = AttributedString(adaptiveImageGlyph: glyph)
     else {
       return AttributedString(fallback)
@@ -188,7 +192,11 @@ public extension AttributedString {
   ///   - accessibilityDescription: Accessibility text for the glyph.
   ///   - fallback: Text to render if a glyph can't be produced or the task is cancelled.
   ///   - maximumDimension: Longer-edge pixel cap for the source image.
-  ///   - cache: Optional ``AdaptiveGlyphCache`` for bounded LRU caching and in-flight deduplication.
+  ///   - compressionQuality: Lossy HEIC compression quality (`0.0...1.0`),
+  ///     defaulting to ``AdaptiveImageGlyphForge/defaultCompressionQuality``.
+  ///   - cache: Optional ``AdaptiveGlyphCache`` for bounded LRU caching and
+  ///     in-flight deduplication. Pass `cache: nil` to run asynchronously
+  ///     without caching.
   @available(
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
@@ -199,7 +207,8 @@ public extension AttributedString {
     accessibilityDescription: String? = nil,
     fallback: String,
     maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension,
-    cache: AdaptiveGlyphCache? = nil
+    compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality,
+    cache: AdaptiveGlyphCache?
   ) async -> AttributedString {
     guard
       !Task.isCancelled,
@@ -208,6 +217,7 @@ public extension AttributedString {
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality,
         cache: cache),
       !Task.isCancelled,
       let run = AttributedString(adaptiveImageGlyph: glyph)

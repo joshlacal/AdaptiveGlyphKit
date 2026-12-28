@@ -99,9 +99,13 @@ public enum AdaptiveImageGlyphForge {
   ///
   /// ImageIO decoding, EXIF orientation normalization, resizing, HEIC encoding,
   /// and structural validation run on the cooperative thread pool with
-  /// cancellation checkpoints before each expensive stage. When `cache` is
-  /// provided, validated bytes are cached by normalized `contentIdentifier`,
-  /// normalized pixel dimension, and normalized `accessibilityDescription`, and
+  /// cancellation checkpoints before each expensive stage. Compression quality
+  /// defaults to ``defaultCompressionQuality`` and is clamped to `0.0...1.0`.
+  /// Pass `cache:` (either a shared ``AdaptiveGlyphCache`` or `nil`) to opt
+  /// into this `async` overload without shadowing synchronous calls inside
+  /// `async` contexts. When `cache` is provided, validated bytes are cached by
+  /// normalized `contentIdentifier`, normalized pixel dimension, normalized
+  /// `accessibilityDescription`, and normalized `compressionQuality`, and
   /// concurrent requests for the same key are coalesced.
   ///
   /// This source-image API is compile-time unavailable on watchOS.
@@ -119,24 +123,27 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    cache: AdaptiveGlyphCache? = nil
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    cache: AdaptiveGlyphCache?
   ) async throws -> Data {
     try Task.checkCancellation()
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
+    let normalizedQuality = normalizedCompressionQuality(compressionQuality)
     if let cache {
       let key = AdaptiveGlyphCache.Key(
         contentIdentifier: normalizedIdentifier,
         maximumPixelDimension: maximumPixelDimension,
-        accessibilityDescription: normalizedDescription)
+        accessibilityDescription: normalizedDescription,
+        compressionQuality: normalizedQuality)
       return try await cache.cachedOrProduce(for: key, validateResult: false) {
         try encodeImageContent(
           imageData: imageData,
           contentIdentifier: normalizedIdentifier,
           accessibilityDescription: normalizedDescription,
           maximumPixelDimension: maximumPixelDimension,
-          compressionQuality: defaultCompressionQuality,
+          compressionQuality: normalizedQuality,
           checkCancellation: true)
       }
     }
@@ -145,7 +152,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: normalizedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: maximumPixelDimension,
-      compressionQuality: defaultCompressionQuality,
+      compressionQuality: normalizedQuality,
       checkCancellation: true)
   }
 
@@ -187,11 +194,15 @@ public enum AdaptiveImageGlyphForge {
   /// off `@MainActor`.
   ///
   /// Resizing, HEIC encoding, and structural validation run on the cooperative
-  /// thread pool with cancellation checkpoints before each expensive stage. When
-  /// `cache` is provided, validated bytes are cached by normalized
-  /// `contentIdentifier`, normalized pixel dimension, and normalized
-  /// `accessibilityDescription`, and concurrent requests for the same key are
-  /// coalesced.
+  /// thread pool with cancellation checkpoints before each expensive stage.
+  /// Compression quality defaults to ``defaultCompressionQuality`` and is
+  /// clamped to `0.0...1.0`. Pass `cache:` (either a shared
+  /// ``AdaptiveGlyphCache`` or `nil`) to opt into this `async` overload without
+  /// shadowing synchronous calls inside `async` contexts. When `cache` is
+  /// provided, validated bytes are cached by normalized `contentIdentifier`,
+  /// normalized pixel dimension, normalized `accessibilityDescription`, and
+  /// normalized `compressionQuality`, and concurrent requests for the same key
+  /// are coalesced.
   ///
   /// This source-image API is compile-time unavailable on watchOS.
   ///
@@ -207,24 +218,27 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    cache: AdaptiveGlyphCache? = nil
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    cache: AdaptiveGlyphCache?
   ) async throws -> Data {
     try Task.checkCancellation()
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
+    let normalizedQuality = normalizedCompressionQuality(compressionQuality)
     if let cache {
       let key = AdaptiveGlyphCache.Key(
         contentIdentifier: normalizedIdentifier,
         maximumPixelDimension: maximumPixelDimension,
-        accessibilityDescription: normalizedDescription)
+        accessibilityDescription: normalizedDescription,
+        compressionQuality: normalizedQuality)
       return try await cache.cachedOrProduce(for: key, validateResult: false) {
         try encodeImageContent(
           cgImage: cgImage,
           contentIdentifier: normalizedIdentifier,
           accessibilityDescription: normalizedDescription,
           maximumPixelDimension: maximumPixelDimension,
-          compressionQuality: defaultCompressionQuality,
+          compressionQuality: normalizedQuality,
           checkCancellation: true)
       }
     }
@@ -233,7 +247,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: normalizedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: maximumPixelDimension,
-      compressionQuality: defaultCompressionQuality,
+      compressionQuality: normalizedQuality,
       checkCancellation: true)
   }
 
@@ -283,7 +297,8 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    cache: AdaptiveGlyphCache? = nil
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
     guard
@@ -292,6 +307,7 @@ public enum AdaptiveImageGlyphForge {
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality,
         cache: cache)
     else {
       return nil
@@ -344,7 +360,8 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    cache: AdaptiveGlyphCache? = nil
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
     guard
@@ -353,6 +370,7 @@ public enum AdaptiveImageGlyphForge {
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality,
         cache: cache)
     else {
       return nil
@@ -397,7 +415,7 @@ public enum AdaptiveImageGlyphForge {
   /// This API is available on every supported platform, including watchOS.
   public static func makeGlyph(
     imageContent: Data,
-    cache: AdaptiveGlyphCache? = nil
+    cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     onStage?(.beforeValidation)
     guard !Task.isCancelled else { return nil }
@@ -471,7 +489,8 @@ public enum AdaptiveImageGlyphForge {
     guard !compressionQuality.isNaN else {
       return defaultCompressionQuality
     }
-    return min(max(compressionQuality, 0), 1)
+    let clamped = min(max(compressionQuality, 0), 1)
+    return clamped == 0 ? 0 : clamped
   }
 
   static func bitmapInfo(for alphaInfo: CGImageAlphaInfo) -> UInt32 {

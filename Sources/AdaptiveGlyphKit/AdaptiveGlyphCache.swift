@@ -5,9 +5,10 @@ import Foundation
 /// `imageContent` bytes with in-flight request deduplication.
 ///
 /// Entries are keyed by ``Key`` (the glyph's normalized `contentIdentifier`,
-/// optional normalized maximum pixel dimension, and optional normalized
-/// accessibility description) and evicted in least-recently-used order
-/// whenever either ``countLimit`` or ``totalByteLimit`` would be exceeded.
+/// optional normalized maximum pixel dimension, optional normalized
+/// accessibility description, and optional normalized compression quality) and
+/// evicted in least-recently-used order whenever either ``countLimit`` or
+/// ``totalByteLimit`` would be exceeded.
 ///
 /// Concurrent requests for the same key share a single in-flight producer task.
 /// Cancelling one waiter throws `CancellationError` for that waiter without
@@ -39,32 +40,44 @@ public actor AdaptiveGlyphCache {
     /// runtime `contentDescription` values are required.
     public let accessibilityDescription: String?
 
+    /// Normalized lossy HEIC compression quality (`0.0...1.0`) for forged
+    /// source images, or `nil` for pre-forged `imageContent` entries.
+    public let compressionQuality: CGFloat?
+
     /// Creates a cache key from a content identifier, an optional normalized
-    /// pixel dimension, and an optional accessibility description.
+    /// pixel dimension, an optional accessibility description, and an optional
+    /// HEIC compression quality.
     public init(
       contentIdentifier: String,
       maximumPixelDimension: Int? = nil,
-      accessibilityDescription: String? = nil
+      accessibilityDescription: String? = nil,
+      compressionQuality: CGFloat? = nil
     ) {
       self.contentIdentifier = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
       self.maximumPixelDimension = maximumPixelDimension
       self.accessibilityDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
         accessibilityDescription)
+      self.compressionQuality = compressionQuality.map(
+        AdaptiveImageGlyphForge.normalizedCompressionQuality)
     }
 
     /// Creates a cache key from a content identifier, a caller-supplied
     /// `maximumDimension` normalized using the package's forge clamping policy,
-    /// and an optional accessibility description.
+    /// an optional accessibility description, and a `compressionQuality`
+    /// normalized to `0.0...1.0`.
     public init(
       contentIdentifier: String,
       maximumDimension: CGFloat,
-      accessibilityDescription: String? = nil
+      accessibilityDescription: String? = nil,
+      compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality
     ) {
       self.contentIdentifier = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
       self.maximumPixelDimension = AdaptiveImageGlyphForge.normalizedPixelDimension(
         maximumDimension)
       self.accessibilityDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
         accessibilityDescription)
+      self.compressionQuality = AdaptiveImageGlyphForge.normalizedCompressionQuality(
+        compressionQuality)
     }
   }
 
@@ -135,21 +148,30 @@ public actor AdaptiveGlyphCache {
   }
 
   /// Convenience lookup by `contentIdentifier`, optional `maximumDimension`,
-  /// and optional `accessibilityDescription`.
+  /// optional `accessibilityDescription`, and optional `compressionQuality`.
+  ///
+  /// When `maximumDimension` is provided and `compressionQuality` is omitted,
+  /// `compressionQuality` defaults to
+  /// ``AdaptiveImageGlyphForge/defaultCompressionQuality`` to match forged
+  /// entries. When `maximumDimension` is `nil`, `compressionQuality` remains
+  /// `nil` unless explicitly supplied to match pre-forged entries.
   public func imageContent(
     for contentIdentifier: String,
     maximumDimension: CGFloat? = nil,
-    accessibilityDescription: String? = nil
+    accessibilityDescription: String? = nil,
+    compressionQuality: CGFloat? = nil
   ) -> Data? {
     let key: Key = if let maximumDimension {
       Key(
         contentIdentifier: contentIdentifier,
         maximumDimension: maximumDimension,
-        accessibilityDescription: accessibilityDescription)
+        accessibilityDescription: accessibilityDescription,
+        compressionQuality: compressionQuality ?? AdaptiveImageGlyphForge.defaultCompressionQuality)
     } else {
       Key(
         contentIdentifier: contentIdentifier,
-        accessibilityDescription: accessibilityDescription)
+        accessibilityDescription: accessibilityDescription,
+        compressionQuality: compressionQuality)
     }
     return imageContent(for: key)
   }

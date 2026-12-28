@@ -62,10 +62,13 @@ struct GlyphRow: View {
 
 The `async` entry points run ImageIO decoding, EXIF normalization, resizing,
 HEIC encoding, structural validation, and glyph parsing off `@MainActor` with
-cancellation checkpoints between stages. Passing a shared `AdaptiveGlyphCache`
+cancellation checkpoints between stages. Pass `cache:` (either a shared
+`AdaptiveGlyphCache` or `nil`) to opt into the `async` overloads; a shared cache
 bounds cached `imageContent` bytes by count and total memory budget and
-coalesces concurrent requests for the same `contentIdentifier`. Synchronous
-overloads remain available when you prepare glyphs off the main thread yourself.
+coalesces concurrent requests for the same normalized `contentIdentifier`,
+dimension, accessibility description, and `compressionQuality`. Synchronous
+overloads remain source-compatible even inside `async` functions when you
+prepare glyphs off the main thread yourself.
 
 Because the glyph is a real adaptive image glyph, it tracks the surrounding
 font — body text, titles, and large Dynamic Type sizes all render it at the
@@ -140,9 +143,9 @@ multiple `NSAdaptiveImageGlyph` instances are constructed for the same
 `contentIdentifier` in one process, even if the underlying HEIC bytes carry
 different TIFF `ImageDescription` values. Use a distinct `contentIdentifier`
 whenever two glyphs need different accessibility descriptions in the same
-process. `AdaptiveGlyphCache` still includes normalized
-`accessibilityDescription` in its cache key so forged HEIC bytes with distinct
-descriptions never collide in memory.
+process. `AdaptiveGlyphCache` still includes normalized `accessibilityDescription` and
+`compressionQuality` in its cache key so forged HEIC bytes with distinct
+descriptions or compression qualities never collide in memory.
 
 ## Lower-level API
 

@@ -119,7 +119,76 @@ struct AsyncGlyphForgeTests {
     #expect(String(fallback.characters) == ":blue-circle:")
   }
 
+  @Test("synchronous 0.1.0 pre-forged APIs compile and run inside async functions without await")
+  func synchronousPreForgedAPIsCompileInAsyncContextWithoutAwait() async throws {
+    let fixture = try GlyphFixture.data(named: "project-owned-blue-glyph", extension: "heic")
+    let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: fixture))
+    #expect(glyph.contentIdentifier == GlyphFixture.identifier)
+
+    let rendered = AttributedString.adaptiveImageGlyph(
+      imageContent: fixture,
+      fallback: ":blue-circle:")
+    #expect(String(rendered.characters) == "\u{FFFC}")
+  }
+
   #if !os(watchOS)
+  @Test("synchronous 0.1.0 source-image forging APIs compile and run inside async functions without await", .requiresHEICEncoder)
+  func synchronousForgingAPIsCompileInAsyncContextWithoutAwait() async throws {
+    let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 64)
+    let cgImage = EncodingTestFixtures.solidImage(width: 64, height: 64)
+
+    let dataContent = try AdaptiveImageGlyphForge.makeImageContent(
+      imageData: png,
+      contentIdentifier: "sync-in-async-data",
+      accessibilityDescription: "sync data",
+      maximumDimension: 64)
+    #expect(!dataContent.isEmpty)
+
+    let cgContent = try AdaptiveImageGlyphForge.makeImageContent(
+      cgImage: cgImage,
+      contentIdentifier: "sync-in-async-cg",
+      accessibilityDescription: "sync cg",
+      maximumDimension: 64)
+    #expect(!cgContent.isEmpty)
+
+    let dataGlyph = try #require(
+      AdaptiveImageGlyphForge.makeGlyph(
+        imageData: png,
+        contentIdentifier: "sync-in-async-glyph-data",
+        accessibilityDescription: "sync glyph data",
+        maximumDimension: 64))
+    #expect(dataGlyph.contentIdentifier == "sync-in-async-glyph-data")
+
+    let cgGlyph = try #require(
+      AdaptiveImageGlyphForge.makeGlyph(
+        cgImage: cgImage,
+        contentIdentifier: "sync-in-async-glyph-cg",
+        accessibilityDescription: "sync glyph cg",
+        maximumDimension: 64))
+    #expect(cgGlyph.contentIdentifier == "sync-in-async-glyph-cg")
+
+    let preForgedGlyph = try #require(
+      AdaptiveImageGlyphForge.makeGlyph(imageContent: dataContent))
+    #expect(preForgedGlyph.contentIdentifier == "sync-in-async-data")
+
+    let attributedFromData = AttributedString.adaptiveImageGlyph(
+      from: png,
+      contentIdentifier: "sync-in-async-attr-data",
+      accessibilityDescription: "sync attr data",
+      fallback: ":fallback:",
+      maximumDimension: 64)
+    #expect(String(attributedFromData.characters) == "\u{FFFC}")
+
+    let attributedWithQuality = AttributedString.adaptiveImageGlyph(
+      from: png,
+      contentIdentifier: "sync-in-async-attr-quality",
+      accessibilityDescription: "sync attr quality",
+      fallback: ":fallback:",
+      maximumDimension: 64,
+      compressionQuality: 0.5)
+    #expect(String(attributedWithQuality.characters) == "\u{FFFC}")
+  }
+
   @Test("async makeImageContent(imageData:) runs decode, resize, encode, and validation off @MainActor", .requiresHEICEncoder)
   func asyncMakeImageContentRunsOffMainActor() async throws {
     let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
@@ -132,7 +201,8 @@ struct AsyncGlyphForgeTests {
         imageData: png,
         contentIdentifier: "async-off-main-data",
         accessibilityDescription: "blue circle",
-        maximumDimension: 128)
+        maximumDimension: 128,
+        cache: nil)
     }
 
     #expect(!content.isEmpty)
@@ -223,7 +293,8 @@ struct AsyncGlyphForgeTests {
       }) {
         try await AdaptiveImageGlyphForge.makeImageContent(
           imageData: png,
-          contentIdentifier: "cancelled-before-start")
+          contentIdentifier: "cancelled-before-start",
+          cache: nil)
       }
     }
     task.cancel()
@@ -251,7 +322,8 @@ struct AsyncGlyphForgeTests {
       }) {
         try await AdaptiveImageGlyphForge.makeImageContent(
           imageData: png,
-          contentIdentifier: "cancel-before-resize")
+          contentIdentifier: "cancel-before-resize",
+          cache: nil)
       }
     }
     taskBox.set(task)
@@ -634,6 +706,101 @@ struct AsyncGlyphForgeTests {
         cache: cache)
     }
     #expect(await cache.count == 0)
+  }
+
+  @Test("async forging honors compressionQuality and never collides in AdaptiveGlyphCache", .requiresHEICEncoder)
+  func asyncCompressionQualityDoesNotCollideInCache() async throws {
+    let noise = EncodingTestFixtures.deterministicNoiseImage(size: 256, seed: 0xC0FFEE)
+    let noisePNG = try EncodingTestFixtures.pngData(from: noise)
+    let dataCache = AdaptiveGlyphCache()
+    let id = "async-quality-id"
+
+    let maxQuality = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: noisePNG,
+      contentIdentifier: id,
+      maximumDimension: 256,
+      compressionQuality: 1.0,
+      cache: dataCache)
+    let defaultQuality = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: noisePNG,
+      contentIdentifier: id,
+      maximumDimension: 256,
+      cache: dataCache)
+    let lowQuality = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: noisePNG,
+      contentIdentifier: id,
+      maximumDimension: 256,
+      compressionQuality: 0.3,
+      cache: dataCache)
+
+    #expect(defaultQuality.count < maxQuality.count)
+    #expect(lowQuality.count < defaultQuality.count)
+    #expect(await dataCache.count == 3)
+    #expect(
+      await dataCache.imageContent(
+        for: id,
+        maximumDimension: 256,
+        compressionQuality: 1.0) == maxQuality)
+    #expect(
+      await dataCache.imageContent(
+        for: id,
+        maximumDimension: 256) == defaultQuality)
+    #expect(
+      await dataCache.imageContent(
+        for: id,
+        maximumDimension: 256,
+        compressionQuality: 0.3) == lowQuality)
+
+    // Clamped/normalized equivalent quality hits the cache without re-encoding.
+    let encodeCounter = EncodeCounter()
+    let clampedMax = try await AdaptiveImageGlyphForge.$onStage.withValue({ stage in
+      if stage == .beforeEncode {
+        encodeCounter.increment()
+      }
+    }) {
+      try await AdaptiveImageGlyphForge.makeImageContent(
+        imageData: noisePNG,
+        contentIdentifier: id,
+        maximumDimension: 256,
+        compressionQuality: 1.5,
+        cache: dataCache)
+    }
+    #expect(encodeCounter.value() == 0)
+    #expect(clampedMax == maxQuality)
+
+    // Verify CGImage async path and AttributedString async path honor compressionQuality too.
+    let cgCache = AdaptiveGlyphCache()
+    let cgMax = try await AdaptiveImageGlyphForge.makeImageContent(
+      cgImage: noise,
+      contentIdentifier: id,
+      maximumDimension: 256,
+      compressionQuality: 1.0,
+      cache: cgCache)
+    let cgLow = try await AdaptiveImageGlyphForge.makeImageContent(
+      cgImage: noise,
+      contentIdentifier: id,
+      maximumDimension: 256,
+      compressionQuality: 0.3,
+      cache: cgCache)
+    #expect(cgLow.count < cgMax.count)
+    #expect(await cgCache.count == 2)
+
+    let glyphLow = await AdaptiveImageGlyphForge.makeGlyph(
+      cgImage: noise,
+      contentIdentifier: id,
+      maximumDimension: 256,
+      compressionQuality: 0.3,
+      cache: cgCache)
+    #expect(glyphLow != nil)
+
+    let attrLow = await AttributedString.adaptiveImageGlyph(
+      from: noisePNG,
+      contentIdentifier: id,
+      fallback: ":noise:",
+      maximumDimension: 256,
+      compressionQuality: 0.3,
+      cache: dataCache)
+    #expect(String(attrLow.characters) == "\u{FFFC}")
   }
   #endif
 }
