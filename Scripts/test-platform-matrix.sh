@@ -50,16 +50,38 @@ case "$RESULT_DIRECTORY" in
     ;;
 esac
 
+platform_lane=${PLATFORM_LANE:-all}
+needs_ios=0
+needs_tvos=0
+needs_visionos=0
+case "$platform_lane" in
+  all)
+    needs_ios=1
+    needs_tvos=1
+    needs_visionos=1
+    ;;
+  macos|catalyst) ;;
+  ios) needs_ios=1 ;;
+  tvos) needs_tvos=1 ;;
+  visionos) needs_visionos=1 ;;
+  *)
+    echo "PLATFORM_LANE must be one of: all, macos, ios, catalyst, tvos, visionos (got: $platform_lane)" >&2
+    exit 64
+    ;;
+esac
+
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=Scripts/lib/toolchain.sh
 source "$SCRIPT_DIR/lib/toolchain.sh"
 toolchain_require_active_swift --check-release-swift
 swift_bin="$ACTIVE_SWIFT"
 
-command -v jq >/dev/null 2>&1 || {
-  echo "jq is required" >&2
-  exit 1
-}
+if (( needs_ios || needs_tvos || needs_visionos )); then
+  command -v jq >/dev/null 2>&1 || {
+    echo "jq is required" >&2
+    exit 1
+  }
+fi
 
 swift_version="$({
   "$swift_bin" --version |
@@ -76,7 +98,10 @@ if [[ -n ${RELEASE_SWIFT_VERSION:-} && "$swift_version" != "$RELEASE_SWIFT_VERSI
 fi
 
 mkdir -p "$RESULT_DIRECTORY/derived-data" "$RESULT_DIRECTORY/results"
-runtime_json="$(/usr/bin/xcrun simctl list runtimes available -j)"
+runtime_json=""
+if (( needs_ios || needs_tvos || needs_visionos )); then
+  runtime_json="$(/usr/bin/xcrun simctl list runtimes available -j)"
+fi
 
 latest_runtime() {
   local marker=$1
@@ -99,45 +124,74 @@ runtime_version() {
   ' <<<"$runtime_json"
 }
 
-IOS_RUNTIME="$(latest_runtime 'iOS')"
-TVOS_RUNTIME="$(latest_runtime 'tvOS')"
-VISIONOS_RUNTIME="$(latest_runtime 'xrOS')"
-[[ -n "$IOS_RUNTIME" ]] || { echo "No available iOS simulator runtime" >&2; exit 1; }
-[[ -n "$TVOS_RUNTIME" ]] || { echo "No available tvOS simulator runtime" >&2; exit 1; }
-[[ -n "$VISIONOS_RUNTIME" ]] || { echo "No available visionOS simulator runtime" >&2; exit 1; }
-
-IOS_VERSION="$(runtime_version "$IOS_RUNTIME")"
-TVOS_VERSION="$(runtime_version "$TVOS_RUNTIME")"
-VISIONOS_VERSION="$(runtime_version "$VISIONOS_RUNTIME")"
-[[ -n "$IOS_VERSION" && -n "$TVOS_VERSION" && -n "$VISIONOS_VERSION" ]]
-
-if [[ ${RELEASE_TOOLCHAIN_LANE:-} == local-validation ]]; then
-  [[ "$IOS_VERSION" == "${RELEASE_IOS_RUNTIME:?}" ]]
-  [[ "$TVOS_VERSION" == "${RELEASE_TVOS_RUNTIME:?}" ]]
-  [[ "$VISIONOS_VERSION" == "${RELEASE_VISIONOS_RUNTIME:?}" ]]
+IOS_RUNTIME=""
+IOS_VERSION=""
+IOS_UDID=""
+if (( needs_ios )); then
+  IOS_RUNTIME="$(latest_runtime 'iOS')"
+  [[ -n "$IOS_RUNTIME" ]] || { echo "No available iOS simulator runtime" >&2; exit 1; }
+  IOS_VERSION="$(runtime_version "$IOS_RUNTIME")"
+  [[ -n "$IOS_VERSION" ]]
+  if [[ ${RELEASE_TOOLCHAIN_LANE:-} == local-validation ]]; then
+    [[ "$IOS_VERSION" == "${RELEASE_IOS_RUNTIME:?}" ]]
+  fi
+  IOS_UDID="$(bash Scripts/select-platform-simulator.sh "$IOS_RUNTIME" 'iPhone')"
+  [[ -n "$IOS_UDID" ]]
 fi
 
-IOS_UDID="$(bash Scripts/select-platform-simulator.sh "$IOS_RUNTIME" 'iPhone')"
-TVOS_UDID="$(bash Scripts/select-platform-simulator.sh "$TVOS_RUNTIME" 'Apple TV')"
-VISIONOS_UDID="$(
-  bash Scripts/select-platform-simulator.sh "$VISIONOS_RUNTIME" 'Apple Vision'
-)"
-[[ -n "$IOS_UDID" && -n "$TVOS_UDID" && -n "$VISIONOS_UDID" ]]
+TVOS_RUNTIME=""
+TVOS_VERSION=""
+TVOS_UDID=""
+if (( needs_tvos )); then
+  TVOS_RUNTIME="$(latest_runtime 'tvOS')"
+  [[ -n "$TVOS_RUNTIME" ]] || { echo "No available tvOS simulator runtime" >&2; exit 1; }
+  TVOS_VERSION="$(runtime_version "$TVOS_RUNTIME")"
+  [[ -n "$TVOS_VERSION" ]]
+  if [[ ${RELEASE_TOOLCHAIN_LANE:-} == local-validation ]]; then
+    [[ "$TVOS_VERSION" == "${RELEASE_TVOS_RUNTIME:?}" ]]
+  fi
+  TVOS_UDID="$(bash Scripts/select-platform-simulator.sh "$TVOS_RUNTIME" 'Apple TV')"
+  [[ -n "$TVOS_UDID" ]]
+fi
+
+VISIONOS_RUNTIME=""
+VISIONOS_VERSION=""
+VISIONOS_UDID=""
+if (( needs_visionos )); then
+  VISIONOS_RUNTIME="$(latest_runtime 'xrOS')"
+  [[ -n "$VISIONOS_RUNTIME" ]] || { echo "No available visionOS simulator runtime" >&2; exit 1; }
+  VISIONOS_VERSION="$(runtime_version "$VISIONOS_RUNTIME")"
+  [[ -n "$VISIONOS_VERSION" ]]
+  if [[ ${RELEASE_TOOLCHAIN_LANE:-} == local-validation ]]; then
+    [[ "$VISIONOS_VERSION" == "${RELEASE_VISIONOS_RUNTIME:?}" ]]
+  fi
+  VISIONOS_UDID="$(
+    bash Scripts/select-platform-simulator.sh "$VISIONOS_RUNTIME" 'Apple Vision'
+  )"
+  [[ -n "$VISIONOS_UDID" ]]
+fi
 
 {
   printf 'evidence_label=%s\n' "${RELEASE_EVIDENCE_LABEL:-xcode27-beta-local-validation}"
   printf 'evidence_class=%s\n' "${RELEASE_EVIDENCE_CLASS:-unknown}"
+  printf 'platform_lane=%s\n' "$platform_lane"
   printf 'swift_bin=%s\n' "$swift_bin"
   printf 'swift_version=%s\n' "$swift_version"
-  printf 'ios_runtime_id=%s\n' "$IOS_RUNTIME"
-  printf 'ios_runtime_version=%s\n' "$IOS_VERSION"
-  printf 'ios_udid=%s\n' "$IOS_UDID"
-  printf 'tvos_runtime_id=%s\n' "$TVOS_RUNTIME"
-  printf 'tvos_runtime_version=%s\n' "$TVOS_VERSION"
-  printf 'tvos_udid=%s\n' "$TVOS_UDID"
-  printf 'visionos_runtime_id=%s\n' "$VISIONOS_RUNTIME"
-  printf 'visionos_runtime_version=%s\n' "$VISIONOS_VERSION"
-  printf 'visionos_udid=%s\n' "$VISIONOS_UDID"
+  if (( needs_ios )); then
+    printf 'ios_runtime_id=%s\n' "$IOS_RUNTIME"
+    printf 'ios_runtime_version=%s\n' "$IOS_VERSION"
+    printf 'ios_udid=%s\n' "$IOS_UDID"
+  fi
+  if (( needs_tvos )); then
+    printf 'tvos_runtime_id=%s\n' "$TVOS_RUNTIME"
+    printf 'tvos_runtime_version=%s\n' "$TVOS_VERSION"
+    printf 'tvos_udid=%s\n' "$TVOS_UDID"
+  fi
+  if (( needs_visionos )); then
+    printf 'visionos_runtime_id=%s\n' "$VISIONOS_RUNTIME"
+    printf 'visionos_runtime_version=%s\n' "$VISIONOS_VERSION"
+    printf 'visionos_udid=%s\n' "$VISIONOS_UDID"
+  fi
 } | tee "$RESULT_DIRECTORY/selected-platforms.txt"
 
 strict_settings=(
@@ -233,8 +287,27 @@ run_smoke_test() {
     "${strict_settings[@]}"
 }
 
-run_full_test macos 'platform=macOS'
-run_full_test ios "platform=iOS Simulator,id=$IOS_UDID"
-run_smoke_test catalyst 'platform=macOS,variant=Mac Catalyst'
-run_smoke_test tvos "platform=tvOS Simulator,id=$TVOS_UDID"
-run_smoke_test visionos "platform=visionOS Simulator,id=$VISIONOS_UDID"
+case "$platform_lane" in
+  all)
+    run_full_test macos 'platform=macOS'
+    run_full_test ios "platform=iOS Simulator,id=$IOS_UDID"
+    run_smoke_test catalyst 'platform=macOS,variant=Mac Catalyst'
+    run_smoke_test tvos "platform=tvOS Simulator,id=$TVOS_UDID"
+    run_smoke_test visionos "platform=visionOS Simulator,id=$VISIONOS_UDID"
+    ;;
+  macos)
+    run_full_test macos 'platform=macOS'
+    ;;
+  ios)
+    run_full_test ios "platform=iOS Simulator,id=$IOS_UDID"
+    ;;
+  catalyst)
+    run_smoke_test catalyst 'platform=macOS,variant=Mac Catalyst'
+    ;;
+  tvos)
+    run_smoke_test tvos "platform=tvOS Simulator,id=$TVOS_UDID"
+    ;;
+  visionos)
+    run_smoke_test visionos "platform=visionOS Simulator,id=$VISIONOS_UDID"
+    ;;
+esac

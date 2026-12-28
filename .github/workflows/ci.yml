@@ -49,7 +49,17 @@ jobs:
             echo "if the runner image dropped Xcode 16.0, bump the package minimum deliberately" >&2
             exit 1
           }
+          xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          test -n "$xcode_version"
+          echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
           /usr/bin/xcrun --find swift
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - uses: ./.github/actions/test-macos
       - name: Build every supported platform in Release
         shell: bash
@@ -59,14 +69,45 @@ jobs:
     # The newest stable Xcode ships on the newest image (Xcode 26.6 on
     # macos-26; macos-15 tops out at 26.3).
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/select-newest-xcode
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - uses: ./.github/actions/test-macos
+
+  platform-matrix:
+    # Run each supported platform runtime lane independently so a single
+    # simulator hang does not block or hide results from the other lanes.
+    runs-on: macos-26
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [macos, ios, catalyst, tvos, visionos]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-newest-xcode
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-${{ matrix.lane }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-${{ matrix.lane }}-swiftpm-
       - uses: ./.github/actions/run-platform-matrix
+        with:
+          lane: ${{ matrix.lane }}
 
   watchos:
     runs-on: macos-15
@@ -76,6 +117,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/select-newest-xcode
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - uses: ./.github/actions/test-newest-watchos
       - name: Prove the watchOS compile-time API surface
         shell: bash
@@ -90,4 +138,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Record Xcode version
+        shell: bash
+        run: |
+          test -d "$DEVELOPER_DIR"
+          xcode_version=$(/usr/bin/xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          test -n "$xcode_version"
+          echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
       - uses: ./.github/actions/verify-fixture-provenance
