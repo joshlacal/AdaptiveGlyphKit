@@ -8,10 +8,10 @@ if [[ ! "$ADAPTIVE_GLYPHKIT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Version must be bare SemVer" >&2
   exit 1
 fi
-case "$ADAPTIVE_GLYPHKIT_URL" in
-  https://*) ;;
-  *) echo "URL must be public HTTPS" >&2; exit 1 ;;
-esac
+if [[ ! "$ADAPTIVE_GLYPHKIT_URL" =~ ^https://[A-Za-z0-9._/-]+\.git$ ]]; then
+  echo "URL must be a public HTTPS .git URL" >&2
+  exit 1
+fi
 
 : "${DEVELOPER_DIR:?workflow must select and verify an exact Xcode first}"
 : "${SWIFT_BIN:?workflow must export the verified Xcode Swift binary first}"
@@ -30,10 +30,7 @@ ROOT="$(mktemp -d)"
 trap 'status=$?; trap - EXIT; rm -rf "$ROOT"; exit "$status"' EXIT
 mkdir -p "$ROOT/Sources/Consumer"
 
-sed \
-  -e "s|PACKAGE_URL|$ADAPTIVE_GLYPHKIT_URL|" \
-  -e "s|PACKAGE_VERSION|$ADAPTIVE_GLYPHKIT_VERSION|" \
-  > "$ROOT/Package.swift" <<'MANIFEST'
+cat > "$ROOT/Package.swift" <<MANIFEST
 // swift-tools-version: 6.0
 import PackageDescription
 
@@ -41,7 +38,7 @@ let package = Package(
   name: "Consumer",
   platforms: [.macOS(.v15)],
   dependencies: [
-    .package(url: "PACKAGE_URL", exact: "PACKAGE_VERSION"),
+    .package(url: "${ADAPTIVE_GLYPHKIT_URL}", exact: "${ADAPTIVE_GLYPHKIT_VERSION}"),
   ],
   targets: [
     .executableTarget(

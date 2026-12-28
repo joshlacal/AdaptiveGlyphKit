@@ -13,12 +13,16 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
       - name: Probe HEIC encoding directly
         continue-on-error: true
         shell: bash
         run: |
-          cat > /tmp/probe-heic.swift <<'EOF'
+          probe_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/diagnose-probes.XXXXXX")"
+          trap 'rm -rf "$probe_dir"' EXIT
+          cat > "$probe_dir/probe-heic.swift" <<'EOF'
           import CoreGraphics
           import Foundation
           import ImageIO
@@ -39,12 +43,14 @@ jobs:
           let ok = CGImageDestinationFinalize(dest)
           print("HEIC finalize ok=\(ok) bytes=\(out.length)")
           EOF
-          perl -e 'alarm shift; exec @ARGV' 120 xcrun swift /tmp/probe-heic.swift || echo "HEIC PROBE FAILED OR TIMED OUT (exit $?)"
+          perl -e 'alarm shift; exec @ARGV' 120 xcrun swift "$probe_dir/probe-heic.swift" || echo "HEIC PROBE FAILED OR TIMED OUT (exit $?)"
       - name: Probe NSAdaptiveImageGlyph construction from committed fixture
         continue-on-error: true
         shell: bash
         run: |
-          cat > /tmp/probe-glyph.swift <<'EOF'
+          probe_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/diagnose-probes.XXXXXX")"
+          trap 'rm -rf "$probe_dir"' EXIT
+          cat > "$probe_dir/probe-glyph.swift" <<'EOF'
           import AppKit
           import Foundation
           let url = URL(fileURLWithPath: "Tests/AdaptiveGlyphKitTests/Fixtures/project-owned-blue-glyph.heic")
@@ -53,7 +59,7 @@ jobs:
           let glyph = NSAdaptiveImageGlyph(imageContent: data)
           print("glyph null=\(unsafeBitCast(glyph, to: UInt.self) == 0)")
           EOF
-          perl -e 'alarm shift; exec @ARGV' 120 xcrun swift /tmp/probe-glyph.swift || echo "GLYPH PROBE FAILED OR TIMED OUT (exit $?)"
+          perl -e 'alarm shift; exec @ARGV' 120 xcrun swift "$probe_dir/probe-glyph.swift" || echo "GLYPH PROBE FAILED OR TIMED OUT (exit $?)"
       - name: Control - filtered suites without HEIC encoding
         continue-on-error: true
         shell: bash
