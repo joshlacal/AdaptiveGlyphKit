@@ -1,39 +1,28 @@
 #!/bin/bash
 set -euo pipefail
 
-: "$ADAPTIVE_GLYPHKIT_URL"
-: "$ADAPTIVE_GLYPHKIT_VERSION"
+validate_consumer_inputs() {
+  local url="${1-}"
+  local version="${2-}"
 
-if [[ ! "$ADAPTIVE_GLYPHKIT_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-  echo "Version must be bare SemVer" >&2
-  exit 1
-fi
-case "$ADAPTIVE_GLYPHKIT_URL" in
-  https://*) ;;
-  *) echo "URL must be public HTTPS" >&2; exit 1 ;;
-esac
-
-: "${DEVELOPER_DIR:?workflow must select and verify an exact Xcode first}"
-: "${SWIFT_BIN:?workflow must export the verified Xcode Swift binary first}"
-test -d "$DEVELOPER_DIR"
-# Compare canonical paths: runner images expose the same Xcode under alias
-# symlinks, and xcrun reports the canonical one.
-canonicalize() {
-  printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd -P)" "$(basename "$1")"
+  if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "Version must be bare SemVer" >&2
+    return 1
+  fi
+  if [[ ! "$url" =~ ^https://[A-Za-z0-9._/-]+\.git$ ]]; then
+    echo "URL must be a public HTTPS .git URL" >&2
+    return 1
+  fi
 }
-EXPECTED_SWIFT="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift"
-test "$(canonicalize "$SWIFT_BIN")" = "$(canonicalize "$EXPECTED_SWIFT")"
-test -x "$SWIFT_BIN"
-test "$(canonicalize "$(/usr/bin/xcrun --find swift)")" = "$(canonicalize "$SWIFT_BIN")"
 
-ROOT="$(mktemp -d)"
-trap 'status=$?; trap - EXIT; rm -rf "$ROOT"; exit "$status"' EXIT
-mkdir -p "$ROOT/Sources/Consumer"
+write_consumer_manifest() {
+  local url="${1-}"
+  local version="${2-}"
+  local destination="${3:?manifest destination path is required}"
 
-sed \
-  -e "s|PACKAGE_URL|$ADAPTIVE_GLYPHKIT_URL|" \
-  -e "s|PACKAGE_VERSION|$ADAPTIVE_GLYPHKIT_VERSION|" \
-  > "$ROOT/Package.swift" <<'MANIFEST'
+  validate_consumer_inputs "$url" "$version" || return 1
+
+  cat > "$destination" <<MANIFEST
 // swift-tools-version: 6.0
 import PackageDescription
 
@@ -41,7 +30,7 @@ let package = Package(
   name: "Consumer",
   platforms: [.macOS(.v15)],
   dependencies: [
-    .package(url: "PACKAGE_URL", exact: "PACKAGE_VERSION"),
+    .package(url: "${url}", exact: "${version}"),
   ],
   targets: [
     .executableTarget(
@@ -51,8 +40,29 @@ let package = Package(
       ]),
   ])
 MANIFEST
+}
 
-cat > "$ROOT/Sources/Consumer/main.swift" <<'SOURCE'
+main() {
+  : "$ADAPTIVE_GLYPHKIT_URL"
+  : "$ADAPTIVE_GLYPHKIT_VERSION"
+
+  validate_consumer_inputs "$ADAPTIVE_GLYPHKIT_URL" "$ADAPTIVE_GLYPHKIT_VERSION"
+
+  local script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=Scripts/lib/toolchain.sh
+  source "$script_dir/lib/toolchain.sh"
+  toolchain_require_active_swift \
+    --developer-dir-message "workflow must select and verify an exact Xcode first" \
+    --require-swift-bin
+
+  ROOT="$(mktemp -d)"
+  trap 'status=$?; trap - EXIT; rm -rf "$ROOT"; exit "$status"' EXIT
+  mkdir -p "$ROOT/Sources/Consumer"
+
+  write_consumer_manifest "$ADAPTIVE_GLYPHKIT_URL" "$ADAPTIVE_GLYPHKIT_VERSION" "$ROOT/Package.swift"
+
+  cat > "$ROOT/Sources/Consumer/main.swift" <<'SOURCE'
 import AdaptiveGlyphKit
 import Foundation
 
@@ -63,7 +73,12 @@ precondition(String(fallback.characters) == ":glyph:")
 _ = AdaptiveImageGlyphForge.makeGlyph(imageContent: Data())
 SOURCE
 
-"$SWIFT_BIN" package --package-path "$ROOT" resolve
-"$SWIFT_BIN" build --package-path "$ROOT" -c release \
-  -Xswiftc -strict-concurrency=complete \
-  -Xswiftc -warnings-as-errors
+  "$SWIFT_BIN" package --package-path "$ROOT" resolve
+  "$SWIFT_BIN" build --package-path "$ROOT" -c release \
+    -Xswiftc -strict-concurrency=complete \
+    -Xswiftc -warnings-as-errors
+}
+
+if [[ "${BASH_SOURCE[0]:-}" == "$0" ]]; then
+  main "$@"
+fi

@@ -1,0 +1,24 @@
+name: Test on newest available watchOS runtime
+description: Discovers the newest available watchOS simulator runtime and runs the test suite.
+runs:
+  using: composite
+  steps:
+    - name: Run the complete suite on the newest available watchOS runtime
+      shell: bash
+      run: |
+        runtime=$(/usr/bin/xcrun simctl list runtimes available -j | jq -r '
+          [.runtimes[]
+            | select(.isAvailable == true)
+            | select(.identifier | contains("watchOS"))]
+          | sort_by(.version | split(".") | map(tonumber))
+          | (last // {})
+          | .identifier // empty')
+        test -n "$runtime"
+        udid="$(bash Scripts/select-watch-simulator.sh "$runtime")"
+        test -n "$udid"
+        /usr/bin/xcodebuild test \
+          -scheme AdaptiveGlyphKit \
+          -configuration Debug \
+          -destination "platform=watchOS Simulator,id=$udid" \
+          SWIFT_STRICT_CONCURRENCY=complete \
+          SWIFT_TREAT_WARNINGS_AS_ERRORS=YES

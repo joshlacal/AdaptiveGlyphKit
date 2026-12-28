@@ -12,20 +12,11 @@
 
 set -euo pipefail
 
-: "${DEVELOPER_DIR:?run through the reviewed toolchain preflight}"
-test -d "$DEVELOPER_DIR"
-CANONICAL_DEVELOPER_DIR="$(cd "$DEVELOPER_DIR" && pwd -P)"
-ACTIVE_SWIFT="$(/usr/bin/xcrun --find swift)"
-CANONICAL_ACTIVE_SWIFT="$(cd "$(dirname "$ACTIVE_SWIFT")" && pwd -P)/$(basename "$ACTIVE_SWIFT")"
-case "$CANONICAL_ACTIVE_SWIFT" in
-  "$CANONICAL_DEVELOPER_DIR"/*) ;;
-  *)
-    echo "active Swift is outside DEVELOPER_DIR: $ACTIVE_SWIFT" >&2
-    exit 1
-    ;;
-esac
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=Scripts/lib/toolchain.sh
+source "$ROOT/Scripts/lib/toolchain.sh"
+toolchain_require_active_swift
+
 cd "$ROOT"
 
 SCRATCH="$(mktemp -d "${RUNNER_TEMP:-/tmp}/adaptiveglyphkit-platform-sdks.XXXXXX")"
@@ -44,7 +35,7 @@ for entry in "${platforms[@]}"; do
   sdk_name=${entry%% *}
   triple=${entry##* }
   sdk_path="$(/usr/bin/xcrun --sdk "$sdk_name" --show-sdk-path)"
-  canonical_sdk_path="$(cd "$sdk_path" && pwd -P)"
+  canonical_sdk_path="$(toolchain_canonicalize_dir "$sdk_path")"
   case "$canonical_sdk_path" in
     "$CANONICAL_DEVELOPER_DIR"/*) ;;
     *)
