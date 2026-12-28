@@ -1,0 +1,335 @@
+import CoreGraphics
+import Foundation
+import Testing
+@testable import AdaptiveGlyphKit
+
+@Suite("AdaptiveGlyphCache")
+struct AdaptiveGlyphCacheTests {
+
+  private actor TestGate {
+    private(set) var enteredCount = 0
+    private(set) var cancelledCount = 0
+    private var isReleased = false
+    private var enteredWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [UInt64: CheckedContinuation<Void, any Error>] = [:]
+    private var pendingReleaseWaiters: Set<UInt64> = []
+    private var cancelledReleaseWaiters: Set<UInt64> = []
+    private var nextID: UInt64 = 0
+
+    func enterAndWaitForRelease() async throws {
+      enteredCount += 1
+      let waiters = enteredWaiters
+      enteredWaiters.removeAll()
+      for waiter in waiters {
+        waiter.resume()
+      }
+
+      if Task.isCancelled {
+        cancelledCount += 1
+        throw CancellationError()
+      }
+      if isReleased { return }
+
+      nextID &+= 1
+      let id = nextID
+      pendingReleaseWaiters.insert(id)
+
+      try await withTaskCancellationHandler {
+        try await withCheckedThrowingContinuation { continuation in
+          self.registerReleaseWaiter(id: id, continuation: continuation)
+        }
+      } onCancel: {
+        Task {
+          await self.cancelReleaseWaiter(id: id)
+        }
+      }
+    }
+
+    func waitUntilEntered() async {
+      if enteredCount > 0 { return }
+      await withCheckedContinuation { continuation in
+        if enteredCount > 0 {
+          continuation.resume()
+        } else {
+          enteredWaiters.append(continuation)
+        }
+      }
+    }
+
+    func release() {
+      isReleased = true
+      let waiters = releaseWaiters
+      releaseWaiters.removeAll()
+      for waiter in waiters.values {
+        waiter.resume()
+      }
+    }
+
+    private func registerReleaseWaiter(
+      id: UInt64,
+      continuation: CheckedContinuation<Void, any Error>
+    ) {
+      pendingReleaseWaiters.remove(id)
+      if cancelledReleaseWaiters.remove(id) != nil || Task.isCancelled {
+        cancelledCount += 1
+        continuation.resume(throwing: CancellationError())
+        return
+      }
+      if isReleased {
+        continuation.resume()
+        return
+      }
+      releaseWaiters[id] = continuation
+    }
+
+    private func cancelReleaseWaiter(id: UInt64) {
+      if let continuation = releaseWaiters.removeValue(forKey: id) {
+        cancelledCount += 1
+        continuation.resume(throwing: CancellationError())
+      } else if pendingReleaseWaiters.contains(id) {
+        cancelledReleaseWaiters.insert(id)
+      }
+    }
+  }
+
+  private func validFixtureData() throws -> Data {
+    try GlyphFixture.data(named: "project-owned-blue-glyph", extension: "heic")
+  }
+
+  @Test("enforces countLimit with deterministic LRU eviction and recency promotion")
+  func enforcesCountLimitLRU() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache(countLimit: 2, totalByteLimit: payload.count * 10)
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "a", maximumPixelDimension: 128)
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "b", maximumPixelDimension: 128)
+    let keyC = AdaptiveGlyphCache.Key(contentIdentifier: "c", maximumPixelDimension: 128)
+
+    #expect(await cache.insert(payload, for: keyA))
+    #expect(await cache.insert(payload, for: keyB))
+    #expect(await cache.count == 2)
+    #expect(await cache.totalByteCount == payload.count * 2)
+
+    // Touch A so B becomes least-recently-used.
+    #expect(await cache.imageContent(for: keyA) == payload)
+
+    // Inserting C must evict B, keeping A and C.
+    #expect(await cache.insert(payload, for: keyC))
+    #expect(await cache.count == 2)
+    #expect(await cache.totalByteCount == payload.count * 2)
+    #expect(await cache.imageContent(for: keyB) == nil)
+    #expect(await cache.imageContent(for: keyA) == payload)
+    #expect(await cache.imageContent(for: keyC) == payload)
+  }
+
+  @Test("enforces totalByteLimit and rejects entries exceeding the byte budget")
+  func enforcesByteBudget() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache(countLimit: 10, totalByteLimit: payload.count * 2)
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "a")
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "b")
+    let keyC = AdaptiveGlyphCache.Key(contentIdentifier: "c")
+
+    #expect(await cache.insert(payload, for: keyA))
+    #expect(await cache.insert(payload, for: keyB))
+    #expect(await cache.totalByteCount == payload.count * 2)
+
+    // Inserting a third entry must evict the LRU entry to stay within totalByteLimit.
+    #expect(await cache.insert(payload, for: keyC))
+    #expect(await cache.count == 2)
+    #expect(await cache.totalByteCount <= payload.count * 2)
+    #expect(await cache.imageContent(for: keyA) == nil)
+    #expect(await cache.imageContent(for: keyB) == payload)
+    #expect(await cache.imageContent(for: keyC) == payload)
+
+    // A cache whose byte limit is smaller than the payload rejects it cleanly.
+    let tinyCache = AdaptiveGlyphCache(countLimit: 10, totalByteLimit: payload.count - 1)
+    #expect(await tinyCache.insert(payload, for: keyA) == false)
+    #expect(await tinyCache.count == 0)
+    #expect(await tinyCache.totalByteCount == 0)
+  }
+
+  @Test("rejects invalid imageContent bytes on insert and produce")
+  func rejectsInvalidBytes() async {
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "bad")
+    let garbage = Data([0x00, 0x01, 0x02, 0x03])
+
+    #expect(await cache.insert(garbage, for: key) == false)
+    #expect(await cache.count == 0)
+
+    await #expect(throws: GlyphForgeError.outputExceedsConsumerLimits) {
+      _ = try await cache.imageContent(for: key) {
+        garbage
+      }
+    }
+    #expect(await cache.count == 0)
+  }
+
+  @Test("removeValue and removeAll clear entries and reset byte count")
+  func removeValueAndRemoveAll() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "a")
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "b")
+
+    #expect(await cache.insert(payload, for: keyA))
+    #expect(await cache.insert(payload, for: keyB))
+    #expect(await cache.count == 2)
+
+    await cache.removeValue(for: keyA)
+    #expect(await cache.count == 1)
+    #expect(await cache.totalByteCount == payload.count)
+    #expect(await cache.imageContent(for: keyA) == nil)
+    #expect(await cache.imageContent(for: keyB) == payload)
+
+    await cache.removeAll()
+    #expect(await cache.count == 0)
+    #expect(await cache.totalByteCount == 0)
+    #expect(await cache.imageContent(for: keyB) == nil)
+  }
+
+  @Test("key differentiates by normalized maximumDimension")
+  func keyNormalization() {
+    let key512 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 512)
+    let key256 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 256)
+    let keyClampedA = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 1024)
+    let keyClampedB = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 4096)
+    let keyInfinity = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: .infinity)
+    let keyPreForged = AdaptiveGlyphCache.Key(contentIdentifier: "cat")
+
+    #expect(key512 != key256)
+    #expect(key512 != keyPreForged)
+    #expect(keyClampedA == keyClampedB)
+    #expect(keyClampedA == keyInfinity)
+  }
+
+  @Test("coalesces concurrent requests for the same key into a single produce call")
+  func coalescesConcurrentRequests() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "shared", maximumDimension: 256)
+    let gate = TestGate()
+
+    let results = try await withThrowingTaskGroup(of: Data.self) { group in
+      for _ in 0 ..< 6 {
+        group.addTask {
+          try await cache.imageContent(for: key) {
+            try await gate.enterAndWaitForRelease()
+            return payload
+          }
+        }
+      }
+
+      await gate.waitUntilEntered()
+      // Give sibling tasks a brief yield to attach to the in-flight entry.
+      await Task.yield()
+      await gate.release()
+
+      var collected: [Data] = []
+      for try await data in group {
+        collected.append(data)
+      }
+      return collected
+    }
+
+    #expect(results.count == 6)
+    #expect(await gate.enteredCount == 1)
+    for data in results {
+      #expect(data == payload)
+    }
+    #expect(await cache.imageContent(for: key) == payload)
+  }
+
+  @Test("cancelling one waiter does not cancel a shared in-flight task needed by another waiter")
+  func partialWaiterCancellationPreservesSharedTask() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "shared-cancel", maximumDimension: 256)
+    let gate = TestGate()
+
+    let waiter1 = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    let waiter2 = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    // Let waiter2 attach to the existing in-flight entry before cancelling waiter1.
+    await Task.yield()
+    await Task.yield()
+
+    waiter1.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await waiter1.value
+    }
+
+    // Shared producer must still be alive for waiter2.
+    #expect(await gate.cancelledCount == 0)
+    await gate.release()
+
+    let result2 = try await waiter2.value
+    #expect(result2 == payload)
+    #expect(await gate.enteredCount == 1)
+    #expect(await cache.imageContent(for: key) == payload)
+  }
+
+  @Test("cancelling the last active waiter cancels the shared in-flight producer task")
+  func cancellingLastWaiterCancelsProducer() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "all-cancel", maximumDimension: 256)
+    let gate = TestGate()
+
+    let waiter = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    waiter.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await waiter.value
+    }
+
+    // Wait briefly for the detached producer task to observe cancellation.
+    for _ in 0 ..< 50 {
+      if await gate.cancelledCount > 0 { break }
+      await Task.yield()
+    }
+    #expect(await gate.cancelledCount == 1)
+    #expect(await cache.imageContent(for: key) == nil)
+  }
+
+  @Test("removeAll during in-flight produce prevents repopulating the cleared cache")
+  func removeAllDuringInFlightDoesNotRepopulate() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "stale-inflight")
+    let gate = TestGate()
+
+    let waiter = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    await cache.removeAll()
+    await gate.release()
+
+    let result = try await waiter.value
+    #expect(result == payload)
+    #expect(await cache.count == 0)
+    #expect(await cache.imageContent(for: key) == nil)
+  }
+}

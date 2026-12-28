@@ -34,29 +34,38 @@ dependencies: [
 
 AdaptiveGlyphKit has no third-party dependencies.
 
-## Prepare glyphs before rendering
+## Prepare glyphs asynchronously with caching
 
 ```swift
 import AdaptiveGlyphKit
 import SwiftUI
 
-let renderedGlyph: AttributedString = .adaptiveImageGlyph(
-  from: pngData,
-  contentIdentifier: stableID,
-  accessibilityDescription: "A round blue cat",
-  fallback: ":blobcat:")
-
 struct GlyphRow: View {
-  let renderedGlyph: AttributedString
+  let pngData: Data
+  let stableID: String
+  let cache: AdaptiveGlyphCache
+  @State private var renderedGlyph = AttributedString(":blobcat:")
 
   var body: some View {
     Text(renderedGlyph)
+      .task(id: stableID) {
+        renderedGlyph = await .adaptiveImageGlyph(
+          from: pngData,
+          contentIdentifier: stableID,
+          accessibilityDescription: "A round blue cat",
+          fallback: ":blobcat:",
+          cache: cache)
+      }
   }
 }
 ```
 
-Image decode, EXIF normalization, resize, HEIC encode, structural parse, and
-glyph parse are synchronous and must be performed or cached outside SwiftUI body.
+The `async` entry points run ImageIO decoding, EXIF normalization, resizing,
+HEIC encoding, structural validation, and glyph parsing off `@MainActor` with
+cancellation checkpoints between stages. Passing a shared `AdaptiveGlyphCache`
+bounds cached `imageContent` bytes by count and total memory budget and
+coalesces concurrent requests for the same `contentIdentifier`. Synchronous
+overloads remain available when you prepare glyphs off the main thread yourself.
 
 Because the glyph is a real adaptive image glyph, it tracks the surrounding
 font — body text, titles, and large Dynamic Type sizes all render it at the
@@ -75,18 +84,18 @@ right scale:
 | visionOS 2 | Yes | Yes | Yes |
 | watchOS 11 | No, compile-time unavailable | Yes | Yes |
 
-watchOS can consume and render pre-forged content only. Load persisted content
-outside `body`, then build the attributed value:
+watchOS can consume and render pre-forged content only. Validate and cache
+persisted content asynchronously in `.task` (or synchronously outside `body`):
 
 ```swift
-let watchText = AttributedString.adaptiveImageGlyph(
+let watchText = await AttributedString.adaptiveImageGlyph(
   imageContent: persistedGlyphData,
-  fallback: ":blobcat:")
+  fallback: ":blobcat:",
+  cache: cache)
 ```
 
 Forge on an encoding-capable platform, persist or transfer the resulting bytes,
-then validate and cache them on watchOS before rendering. Structural parsing,
-glyph parsing, and attributed-string bridging are synchronous too.
+then validate and cache them on watchOS before rendering.
 
 ## Bounded 0.1.0 content policy
 
@@ -127,13 +136,15 @@ Omitting `accessibilityDescription` produces an unlabeled inline object. The
 
 ## Lower-level API
 
-- `AdaptiveImageGlyphForge.makeImageContent(imageData:...) throws -> Data`
-- `AdaptiveImageGlyphForge.makeImageContent(cgImage:...) throws -> Data`
-- `AdaptiveImageGlyphForge.makeGlyph(imageData:...) -> NSAdaptiveImageGlyph?`
-- `AdaptiveImageGlyphForge.makeGlyph(cgImage:...) -> NSAdaptiveImageGlyph?`
-- `AdaptiveImageGlyphForge.makeGlyph(imageContent:) -> NSAdaptiveImageGlyph?`
-- `AttributedString(adaptiveImageGlyph:) -> AttributedString?`
-- `AttributedString.adaptiveImageGlyph(imageContent:fallback:) -> AttributedString`
+- `AdaptiveGlyphCache` (bounded actor cache with LRU eviction and in-flight deduplication)
+- `AdaptiveImageGlyphForge.makeImageContent(imageData:...cache:) async throws -> Data`
+- `AdaptiveImageGlyphForge.makeImageContent(cgImage:...cache:) async throws -> Data`
+- `AdaptiveImageGlyphForge.makeGlyph(imageData:...cache:) async -> NSAdaptiveImageGlyph?`
+- `AdaptiveImageGlyphForge.makeGlyph(cgImage:...cache:) async -> NSAdaptiveImageGlyph?`
+- `AdaptiveImageGlyphForge.makeGlyph(imageContent:cache:) async -> NSAdaptiveImageGlyph?`
+- `AttributedString.adaptiveImageGlyph(from:...cache:) async -> AttributedString`
+- `AttributedString.adaptiveImageGlyph(imageContent:fallback:cache:) async -> AttributedString`
+- Synchronous counterparts for all forging, parsing, and `AttributedString(adaptiveImageGlyph:)` APIs
 
 To splice a glyph into existing text, replace a range with a glyph run:
 
