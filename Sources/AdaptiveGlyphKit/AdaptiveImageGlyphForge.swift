@@ -13,6 +13,8 @@ import UniformTypeIdentifiers
 public enum GlyphForgeError: Error, Equatable, Sendable {
   /// The provided data/image could not be decoded by ImageIO.
   case cannotDecodeImage
+  /// The provided content identifier was empty or whitespace-only.
+  case invalidContentIdentifier
   /// HEIC encoding of the glyph image content failed.
   case encodingFailed
   /// Encoded output exceeds the package's bounded consumer policy.
@@ -61,7 +63,8 @@ public enum AdaptiveImageGlyphForge {
   /// value is hard-clamped to the shared 1,024-pixel forge ceiling. This
   /// synchronous source-image API is compile-time unavailable on watchOS.
   ///
-  /// - Throws: ``GlyphForgeError/cannotDecodeImage``, ``GlyphForgeError/encodingFailed``,
+  /// - Throws: ``GlyphForgeError/invalidContentIdentifier``,
+  ///   ``GlyphForgeError/cannotDecodeImage``, ``GlyphForgeError/encodingFailed``,
   ///   or ``GlyphForgeError/outputExceedsConsumerLimits``.
   /// - Returns: HEIC bytes suitable for `NSAdaptiveImageGlyph(imageContent:)`.
   @available(
@@ -74,6 +77,7 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension
   ) throws -> Data {
+    let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
     guard
       let cgImage = normalizedImage(
@@ -84,7 +88,7 @@ public enum AdaptiveImageGlyphForge {
     }
     return try makeImageContent(
       cgImage: cgImage,
-      contentIdentifier: contentIdentifier,
+      contentIdentifier: normalizedIdentifier,
       accessibilityDescription: accessibilityDescription,
       maximumDimension: CGFloat(maximumPixelDimension))
   }
@@ -97,7 +101,8 @@ public enum AdaptiveImageGlyphForge {
   /// 1,024-pixel forge ceiling. This synchronous source-image API is
   /// compile-time unavailable on watchOS.
   ///
-  /// - Throws: ``GlyphForgeError/encodingFailed`` or
+  /// - Throws: ``GlyphForgeError/invalidContentIdentifier``,
+  ///   ``GlyphForgeError/encodingFailed``, or
   ///   ``GlyphForgeError/outputExceedsConsumerLimits``.
   @available(
     watchOS, unavailable,
@@ -109,6 +114,7 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension
   ) throws -> Data {
+    let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
     guard
       let image = resizedImage(
@@ -127,9 +133,12 @@ public enum AdaptiveImageGlyphForge {
     // TIFF DocumentName is the field NSAdaptiveImageGlyph reads as its
     // contentIdentifier and requires for acceptance; ImageDescription becomes
     // the contentDescription.
-    var tiff: [CFString: Any] = [kCGImagePropertyTIFFDocumentName: contentIdentifier]
-    if let accessibilityDescription {
-      tiff[kCGImagePropertyTIFFImageDescription] = accessibilityDescription
+    var tiff: [CFString: Any] = [kCGImagePropertyTIFFDocumentName: normalizedIdentifier]
+    if let trimmedDescription = accessibilityDescription?
+      .trimmingCharacters(in: .whitespacesAndNewlines),
+      !trimmedDescription.isEmpty
+    {
+      tiff[kCGImagePropertyTIFFImageDescription] = trimmedDescription
     }
     let properties: [CFString: Any] = [kCGImagePropertyTIFFDictionary: tiff]
     CGImageDestinationAddImage(dest, image, properties as CFDictionary)
@@ -241,6 +250,9 @@ public enum AdaptiveImageGlyphForge {
     guard maximumDimension.isFinite else {
       return Int(maximumForgePixelDimension)
     }
+    guard maximumDimension > 0 else {
+      return Int(defaultMaximumDimension)
+    }
     let clamped = min(max(maximumDimension, 1), maximumForgePixelDimension)
     return Int(clamped.rounded(.down))
   }
@@ -256,17 +268,28 @@ public enum AdaptiveImageGlyphForge {
     let scale = CGFloat(maximumPixelDimension) / CGFloat(sourceMaximumDimension)
     let width = max(1, Int((CGFloat(image.width) * scale).rounded(.down)))
     let height = max(1, Int((CGFloat(image.height) * scale).rounded(.down)))
-    guard
-      let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
-      let context = CGContext(
-        data: nil,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: width * 4,
-        space: colorSpace,
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-    else {
+    let preferredColorSpace: CGColorSpace?
+    if let sourceColorSpace = image.colorSpace,
+      sourceColorSpace.supportsOutput,
+      sourceColorSpace.model == .rgb
+    {
+      preferredColorSpace = sourceColorSpace
+    } else {
+      preferredColorSpace = nil
+    }
+
+    let context: CGContext?
+    if let preferredColorSpace,
+      let preferredContext = makeResizeContext(
+        width: width, height: height, colorSpace: preferredColorSpace)
+    {
+      context = preferredContext
+    } else if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
+      context = makeResizeContext(width: width, height: height, colorSpace: sRGB)
+    } else {
+      context = nil
+    }
+    guard let context else {
       return nil
     }
     let bounds = CGRect(
@@ -288,6 +311,29 @@ public enum AdaptiveImageGlyphForge {
   }
 
   // MARK: Private
+
+  private static func normalizedContentIdentifier(_ contentIdentifier: String) throws -> String {
+    let trimmed = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else {
+      throw GlyphForgeError.invalidContentIdentifier
+    }
+    return trimmed
+  }
+
+  private static func makeResizeContext(
+    width: Int,
+    height: Int,
+    colorSpace: CGColorSpace
+  ) -> CGContext? {
+    CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: width * 4,
+      space: colorSpace,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  }
 
   /// Decode `imageData`, apply EXIF orientation, and downsample so the longer
   /// edge is at most `maximumPixelDimension` (never upscaling).
