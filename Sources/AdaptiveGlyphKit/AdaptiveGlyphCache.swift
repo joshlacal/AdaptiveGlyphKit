@@ -161,18 +161,20 @@ public actor AdaptiveGlyphCache {
     accessibilityDescription: String? = nil,
     compressionQuality: CGFloat? = nil
   ) -> Data? {
-    let key: Key = if let maximumDimension {
-      Key(
-        contentIdentifier: contentIdentifier,
-        maximumDimension: maximumDimension,
-        accessibilityDescription: accessibilityDescription,
-        compressionQuality: compressionQuality ?? AdaptiveImageGlyphForge.defaultCompressionQuality)
-    } else {
-      Key(
-        contentIdentifier: contentIdentifier,
-        accessibilityDescription: accessibilityDescription,
-        compressionQuality: compressionQuality)
-    }
+    let key: Key =
+      if let maximumDimension {
+        Key(
+          contentIdentifier: contentIdentifier,
+          maximumDimension: maximumDimension,
+          accessibilityDescription: accessibilityDescription,
+          compressionQuality: compressionQuality
+            ?? AdaptiveImageGlyphForge.defaultCompressionQuality)
+      } else {
+        Key(
+          contentIdentifier: contentIdentifier,
+          accessibilityDescription: accessibilityDescription,
+          compressionQuality: compressionQuality)
+      }
     return imageContent(for: key)
   }
 

@@ -1,5 +1,4 @@
 #!/usr/bin/env swift
-
 import CoreGraphics
 import CryptoKit
 import Darwin
@@ -71,7 +70,7 @@ let tiffProperties: [CFString: Any] = [
   kCGImagePropertyTIFFImageDescription: semanticDescription,
 ]
 let glyphProperties: [CFString: Any] = [
-  kCGImagePropertyTIFFDictionary: tiffProperties,
+  kCGImagePropertyTIFFDictionary: tiffProperties
 ]
 
 func encode(
@@ -117,7 +116,10 @@ let artwork1025 = try solidBlueCircle(size: 1_025)
 let generatedFixtures: [(path: String, data: Data)] = [
   ("project-owned-blue-glyph.heic", try encode(images: [artwork512], as: .heic)),
   ("wrong-type.png", try encode(images: [artwork512], as: .png)),
-  ("nine-representations.heic", try encode(images: Array(repeating: artwork128, count: 9), as: .heic)),
+  (
+    "nine-representations.heic",
+    try encode(images: Array(repeating: artwork128, count: 9), as: .heic)
+  ),
   ("edge-1025.heic", try encode(images: [artwork1025], as: .heic)),
   ("two-1024-representations.heic", try encode(images: [artwork1024, artwork1024], as: .heic)),
   // Passes the bounded preflight (valid single-representation HEIC) but omits

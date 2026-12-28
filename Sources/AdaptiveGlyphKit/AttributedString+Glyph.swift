@@ -6,11 +6,11 @@ import Foundation
   import AppKit
 #endif
 
-public extension AttributedString {
+extension AttributedString {
 
   /// The object-replacement character a glyph run substitutes for. Adaptive
   /// image glyphs render *only* over this character.
-  static let glyphPlaceholder = "\u{FFFC}"
+  public static let glyphPlaceholder = "\u{FFFC}"
 
   /// A single-character attributed run that renders `glyph` inline.
   ///
@@ -26,7 +26,7 @@ public extension AttributedString {
   ///
   /// Bridging is synchronous. Build and cache reusable attributed values outside
   /// SwiftUI `body` and other rendering callbacks.
-  init?(adaptiveImageGlyph glyph: NSAdaptiveImageGlyph) {
+  public init?(adaptiveImageGlyph glyph: NSAdaptiveImageGlyph) {
     let ns = NSMutableAttributedString(string: AttributedString.glyphPlaceholder)
     ns.addAttribute(
       .adaptiveImageGlyph, value: glyph,
@@ -49,7 +49,7 @@ public extension AttributedString {
   /// Validation, parsing, and attributed-string bridging are synchronous; cache
   /// reusable values outside SwiftUI `body`. This is the watchOS-supported
   /// consume-and-render path.
-  static func adaptiveImageGlyph(
+  public static func adaptiveImageGlyph(
     imageContent: Data,
     fallback: String
   ) -> AttributedString {
@@ -69,7 +69,7 @@ public extension AttributedString {
   /// When `cache` is provided, validated bytes are cached by the content's
   /// `contentIdentifier`. This is the watchOS-supported asynchronous
   /// consume-and-render path.
-  static func adaptiveImageGlyph(
+  public static func adaptiveImageGlyph(
     imageContent: Data,
     fallback: String,
     cache: AdaptiveGlyphCache?
@@ -132,7 +132,7 @@ public extension AttributedString {
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
   )
-  static func adaptiveImageGlyph(
+  public static func adaptiveImageGlyph(
     from imageData: Data,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
@@ -201,7 +201,7 @@ public extension AttributedString {
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
   )
-  static func adaptiveImageGlyph(
+  public static func adaptiveImageGlyph(
     from imageData: Data,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,

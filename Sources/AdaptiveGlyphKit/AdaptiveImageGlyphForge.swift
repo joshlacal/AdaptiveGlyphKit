@@ -271,12 +271,14 @@ public enum AdaptiveImageGlyphForge {
     maximumDimension: CGFloat = defaultMaximumDimension,
     compressionQuality: CGFloat = defaultCompressionQuality
   ) -> NSAdaptiveImageGlyph? {
-    guard let content = try? makeImageContent(
-      imageData: imageData,
-      contentIdentifier: contentIdentifier,
-      accessibilityDescription: accessibilityDescription,
-      maximumDimension: maximumDimension,
-      compressionQuality: compressionQuality) else { return nil }
+    guard
+      let content = try? makeImageContent(
+        imageData: imageData,
+        contentIdentifier: contentIdentifier,
+        accessibilityDescription: accessibilityDescription,
+        maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality)
+    else { return nil }
     return systemGlyph(imageContent: content)
   }
 
@@ -335,12 +337,14 @@ public enum AdaptiveImageGlyphForge {
     maximumDimension: CGFloat = defaultMaximumDimension,
     compressionQuality: CGFloat = defaultCompressionQuality
   ) -> NSAdaptiveImageGlyph? {
-    guard let content = try? makeImageContent(
-      cgImage: cgImage,
-      contentIdentifier: contentIdentifier,
-      accessibilityDescription: accessibilityDescription,
-      maximumDimension: maximumDimension,
-      compressionQuality: compressionQuality) else { return nil }
+    guard
+      let content = try? makeImageContent(
+        cgImage: cgImage,
+        contentIdentifier: contentIdentifier,
+        accessibilityDescription: accessibilityDescription,
+        maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality)
+    else { return nil }
     return systemGlyph(imageContent: content)
   }
 
@@ -441,7 +445,8 @@ public enum AdaptiveImageGlyphForge {
   /// runtime keeps the result optional end to end.
   private static func systemGlyph(imageContent: Data) -> NSAdaptiveImageGlyph? {
     guard
-      let allocated = NSAdaptiveImageGlyph
+      let allocated =
+        NSAdaptiveImageGlyph
         .perform(NSSelectorFromString("alloc"))
     else { return nil }
     guard
@@ -676,9 +681,10 @@ public enum AdaptiveImageGlyphForge {
       onStage?(.beforeDecode)
       try Task.checkCancellation()
     }
-    guard let cgImage = normalizedImage(
-      from: imageData,
-      maximumPixelDimension: maximumPixelDimension)
+    guard
+      let cgImage = normalizedImage(
+        from: imageData,
+        maximumPixelDimension: maximumPixelDimension)
     else {
       throw GlyphForgeError.cannotDecodeImage
     }
@@ -703,9 +709,10 @@ public enum AdaptiveImageGlyphForge {
       onStage?(.beforeResize)
       try Task.checkCancellation()
     }
-    guard let image = resizedImage(
-      cgImage,
-      maximumPixelDimension: maximumPixelDimension)
+    guard
+      let image = resizedImage(
+        cgImage,
+        maximumPixelDimension: maximumPixelDimension)
     else {
       throw GlyphForgeError.encodingFailed
     }
@@ -717,8 +724,10 @@ public enum AdaptiveImageGlyphForge {
     guard let out = NSMutableData(capacity: initialCapacity) else {
       throw GlyphForgeError.encodingFailed
     }
-    guard let dest = CGImageDestinationCreateWithData(
-      out, UTType.heic.identifier as CFString, 1, nil) else {
+    guard
+      let dest = CGImageDestinationCreateWithData(
+        out, UTType.heic.identifier as CFString, 1, nil)
+    else {
       throw GlyphForgeError.encodingFailed
     }
     // TIFF DocumentName is the field NSAdaptiveImageGlyph reads as its
@@ -770,7 +779,7 @@ public enum AdaptiveImageGlyphForge {
     guard let source = sourceImageSource(from: imageData) else { return nil }
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true, // bakes in EXIF orientation
+      kCGImageSourceCreateThumbnailWithTransform: true,  // bakes in EXIF orientation
       kCGImageSourceShouldCacheImmediately: true,
       kCGImageSourceThumbnailMaxPixelSize: maximumPixelDimension,
     ]

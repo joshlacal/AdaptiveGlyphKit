@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import Testing
+
 @testable import AdaptiveGlyphKit
 
 @Suite("AdaptiveGlyphCache")
@@ -194,7 +195,9 @@ struct AdaptiveGlyphCacheTests {
     #expect(await cache.imageContent(for: keyB) == nil)
   }
 
-  @Test("key differentiates by normalized maximumDimension, accessibilityDescription, and compressionQuality")
+  @Test(
+    "key differentiates by normalized maximumDimension, accessibilityDescription, and compressionQuality"
+  )
   func keyNormalization() {
     let key512 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 512)
     let key256 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 256)
@@ -335,7 +338,7 @@ struct AdaptiveGlyphCacheTests {
     let gate = TestGate()
 
     let results = try await withThrowingTaskGroup(of: Data.self) { group in
-      for _ in 0 ..< 6 {
+      for _ in 0..<6 {
         group.addTask {
           try await cache.imageContent(for: key) {
             try await gate.enterAndWaitForRelease()
@@ -425,7 +428,7 @@ struct AdaptiveGlyphCacheTests {
     }
 
     // Wait briefly for the detached producer task to observe cancellation.
-    for _ in 0 ..< 50 {
+    for _ in 0..<50 {
       if await gate.cancelledCount > 0 { break }
       await Task.yield()
     }
@@ -668,7 +671,7 @@ struct AdaptiveGlyphCacheTests {
       _ = try await waiter.value
     }
 
-    for _ in 0 ..< 50 {
+    for _ in 0..<50 {
       if await gate.cancelledCount > 0 { break }
       await Task.yield()
     }

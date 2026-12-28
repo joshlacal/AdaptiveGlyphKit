@@ -44,12 +44,12 @@ enum AdaptiveImageGlyphContentValidator {
     }
 
     let count = CGImageSourceGetCount(source)
-    guard (1 ... maximumRepresentationCount).contains(count) else { return invalid }
+    guard (1...maximumRepresentationCount).contains(count) else { return invalid }
 
     var totalPixels = 0
     var contentIdentifier: String?
     var accessibilityDescription: String?
-    for index in 0 ..< count {
+    for index in 0..<count {
       guard
         let properties = CGImageSourceCopyPropertiesAtIndex(
           source, index, options) as? [CFString: Any],
@@ -92,7 +92,7 @@ enum AdaptiveImageGlyphContentValidator {
       raw.isFinite,
       raw.rounded(.towardZero) == raw,
       let integer = Int(exactly: raw),
-      (1 ... maximumDimension).contains(integer)
+      (1...maximumDimension).contains(integer)
     else {
       return nil
     }
