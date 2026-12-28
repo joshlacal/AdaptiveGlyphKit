@@ -297,6 +297,8 @@ public enum AdaptiveImageGlyphForge {
     UTType.icns.identifier,
   ]
 
+  /// Validate source image byte count, raster container type, frame count, and
+  /// frame-0 pixel bounds without caching before decoding.
   static func sourceImageSource(from imageData: Data) -> CGImageSource? {
     guard !imageData.isEmpty else { return nil }
     guard imageData.count <= maximumSourceImageByteCount else { return nil }
@@ -340,9 +342,8 @@ public enum AdaptiveImageGlyphForge {
 
   // MARK: Private
 
-  /// Validate source image bounds, decode `imageData`, apply EXIF orientation,
-  /// and downsample so the longer edge is at most `maximumPixelDimension`
-  /// (never upscaling).
+  /// Decode `imageData`, apply EXIF orientation, and downsample so the longer
+  /// edge is at most `maximumPixelDimension` (never upscaling).
   private static func normalizedImage(
     from imageData: Data,
     maximumPixelDimension: Int
