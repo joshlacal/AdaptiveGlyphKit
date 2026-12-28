@@ -49,23 +49,36 @@ enum AdaptiveImageGlyphContentValidator {
     return true
   }
 
-  static func integralPixelDimension(_ value: Any?) -> Int? {
+  static func integralPixelDimension(
+    _ value: Any?,
+    maximumDimension: Int = maximumRepresentationPixelDimension
+  ) -> Int? {
+    guard maximumDimension >= 1 else { return nil }
     guard let number = value as? NSNumber else { return nil }
     guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
     let raw = number.doubleValue
-    guard raw.isFinite, raw.rounded(.towardZero) == raw else { return nil }
-    guard raw >= 1, raw <= Double(maximumRepresentationPixelDimension) else {
+    guard
+      raw.isFinite,
+      raw.rounded(.towardZero) == raw,
+      let integer = Int(exactly: raw),
+      (1...maximumDimension).contains(integer)
+    else {
       return nil
     }
-    return Int(raw)
+    return integer
   }
 
   static func pixelDimensions(
-    from properties: [CFString: Any]
+    from properties: [CFString: Any],
+    maximumDimension: Int = maximumRepresentationPixelDimension
   ) -> (width: Int, height: Int)? {
     guard
-      let width = integralPixelDimension(properties[kCGImagePropertyPixelWidth]),
-      let height = integralPixelDimension(properties[kCGImagePropertyPixelHeight])
+      let width = integralPixelDimension(
+        properties[kCGImagePropertyPixelWidth],
+        maximumDimension: maximumDimension),
+      let height = integralPixelDimension(
+        properties[kCGImagePropertyPixelHeight],
+        maximumDimension: maximumDimension)
     else {
       return nil
     }
