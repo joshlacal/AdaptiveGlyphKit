@@ -301,6 +301,68 @@ public enum AdaptiveImageGlyphForge {
     return output
   }
 
+  // MARK: Source decode policy
+
+  static let maximumSourceImageByteCount = 16 * 1_024 * 1_024
+  static let maximumSourceImagePixelDimension = 8_192
+  static let maximumSourceImagePixelCount = 33_554_432
+
+  static let allowedSourceImageTypeIdentifiers: Set<String> = [
+    UTType.png.identifier,
+    UTType.jpeg.identifier,
+    UTType.heic.identifier,
+    UTType.heif.identifier,
+    UTType.gif.identifier,
+    UTType.webP.identifier,
+    UTType.tiff.identifier,
+    UTType.bmp.identifier,
+    UTType.ico.identifier,
+    UTType.icns.identifier,
+  ]
+
+  /// Validate source image byte count, raster container type, frame count, and
+  /// frame-0 pixel bounds without caching before decoding.
+  static func sourceImageSource(from imageData: Data) -> CGImageSource? {
+    guard !imageData.isEmpty else { return nil }
+    guard imageData.count <= maximumSourceImageByteCount else { return nil }
+
+    let metadataOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+    guard let source = CGImageSourceCreateWithData(imageData as CFData, metadataOptions) else {
+      return nil
+    }
+    guard
+      let sourceType = CGImageSourceGetType(source),
+      allowedSourceImageTypeIdentifiers.contains(sourceType as String)
+    else {
+      return nil
+    }
+    guard CGImageSourceGetCount(source) >= 1 else { return nil }
+    guard
+      let properties = CGImageSourceCopyPropertiesAtIndex(
+        source, 0, metadataOptions) as? [CFString: Any],
+      acceptsSourceImageProperties(properties)
+    else {
+      return nil
+    }
+    return source
+  }
+
+  static func acceptsSourceImageProperties(_ properties: [CFString: Any]) -> Bool {
+    guard
+      let dimensions = AdaptiveImageGlyphContentValidator.pixelDimensions(
+        from: properties,
+        maximumDimension: maximumSourceImagePixelDimension),
+      let totalPixels = AdaptiveImageGlyphContentValidator.addingPixels(
+        width: dimensions.width,
+        height: dimensions.height,
+        to: 0),
+      totalPixels <= maximumSourceImagePixelCount
+    else {
+      return false
+    }
+    return true
+  }
+
   // MARK: Private
 
   private static func normalizedContentIdentifier(_ contentIdentifier: String) throws -> String {
@@ -332,7 +394,7 @@ public enum AdaptiveImageGlyphForge {
     from imageData: Data,
     maximumPixelDimension: Int
   ) -> CGImage? {
-    guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
+    guard let source = sourceImageSource(from: imageData) else { return nil }
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true, // bakes in EXIF orientation

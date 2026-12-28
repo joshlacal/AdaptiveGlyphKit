@@ -238,4 +238,274 @@ struct ImageContentPolicyTests {
       AdaptiveImageGlyphContentValidator.addingPixels(
         width: 1, height: 1, to: Int.max) == nil)
   }
+
+  @Test("parameterized pixel validation enforces custom maximum edge bounds")
+  func validatesParameterizedMaximumDimension() {
+    let sourceLimit = AdaptiveImageGlyphForge.maximumSourceImagePixelDimension
+    #expect(
+      AdaptiveImageGlyphContentValidator.integralPixelDimension(
+        NSNumber(value: sourceLimit),
+        maximumDimension: sourceLimit) == sourceLimit)
+    #expect(
+      AdaptiveImageGlyphContentValidator.integralPixelDimension(
+        NSNumber(value: sourceLimit + 1),
+        maximumDimension: sourceLimit) == nil)
+    #expect(
+      AdaptiveImageGlyphContentValidator.integralPixelDimension(
+        NSNumber(value: 1),
+        maximumDimension: 0) == nil)
+    #expect(
+      AdaptiveImageGlyphContentValidator.pixelDimensions(
+        from: [
+          kCGImagePropertyPixelWidth: NSNumber(value: sourceLimit),
+          kCGImagePropertyPixelHeight: NSNumber(value: 4_096),
+        ],
+        maximumDimension: sourceLimit) != nil)
+    #expect(
+      AdaptiveImageGlyphContentValidator.pixelDimensions(
+        from: [
+          kCGImagePropertyPixelWidth: NSNumber(value: sourceLimit + 1),
+          kCGImagePropertyPixelHeight: NSNumber(value: 1),
+        ],
+        maximumDimension: sourceLimit) == nil)
+  }
+
+  @Test("source image property preflight bounds edge, total pixels, and malformed metadata")
+  func validatesSourceImageProperties() {
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 8_192),
+        kCGImagePropertyPixelHeight: NSNumber(value: 4_096),
+      ]))
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 4_096),
+        kCGImagePropertyPixelHeight: NSNumber(value: 8_192),
+      ]))
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 8_192),
+        kCGImagePropertyPixelHeight: NSNumber(value: 4_097),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 8_193),
+        kCGImagePropertyPixelHeight: NSNumber(value: 1),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 1),
+        kCGImagePropertyPixelHeight: NSNumber(value: 8_193),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 8_192),
+        kCGImagePropertyPixelHeight: NSNumber(value: 8_192),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 65_535),
+        kCGImagePropertyPixelHeight: NSNumber(value: 65_535),
+      ]) == false)
+    #expect(
+      AdaptiveImageGlyphForge.acceptsSourceImageProperties([
+        kCGImagePropertyPixelWidth: NSNumber(value: 0x7FFF_FFFF),
+        kCGImagePropertyPixelHeight: NSNumber(value: 0x7FFF_FFFF),
+      ]) == false)
+
+    let malformedProperties: [[CFString: Any]] = [
+      [:],
+      [kCGImagePropertyPixelWidth: NSNumber(value: 64)],
+      [kCGImagePropertyPixelHeight: NSNumber(value: 64)],
+      [
+        kCGImagePropertyPixelWidth: NSNumber(value: true),
+        kCGImagePropertyPixelHeight: NSNumber(value: 64),
+      ],
+      [
+        kCGImagePropertyPixelWidth: NSNumber(value: 64.5),
+        kCGImagePropertyPixelHeight: NSNumber(value: 64),
+      ],
+      [
+        kCGImagePropertyPixelWidth: NSNumber(value: -64),
+        kCGImagePropertyPixelHeight: NSNumber(value: 64),
+      ],
+      [
+        kCGImagePropertyPixelWidth: NSNumber(value: Double.nan),
+        kCGImagePropertyPixelHeight: NSNumber(value: 64),
+      ],
+      [
+        kCGImagePropertyPixelWidth: NSNumber(value: Double.infinity),
+        kCGImagePropertyPixelHeight: NSNumber(value: 64),
+      ],
+      [
+        kCGImagePropertyPixelWidth: NSNumber(value: UInt64.max),
+        kCGImagePropertyPixelHeight: NSNumber(value: 1),
+      ],
+    ]
+    for properties in malformedProperties {
+      #expect(AdaptiveImageGlyphForge.acceptsSourceImageProperties(properties) == false)
+    }
+  }
+
+  #if !os(watchOS)
+  private static func crc32(_ bytes: some Sequence<UInt8>) -> UInt32 {
+    var crc: UInt32 = 0xFFFF_FFFF
+    for byte in bytes {
+      crc ^= UInt32(byte)
+      for _ in 0 ..< 8 {
+        if crc & 1 != 0 {
+          crc = (crc >> 1) ^ 0xEDB8_8320
+        } else {
+          crc >>= 1
+        }
+      }
+    }
+    return crc ^ 0xFFFF_FFFF
+  }
+
+  private static func patchedPNG(width: UInt32, height: UInt32) throws -> Data {
+    var data = try EncodingTestFixtures.pngData(
+      from: EncodingTestFixtures.solidImage(width: 16, height: 16))
+    // PNG layout: 8-byte signature + 4-byte length + 4-byte "IHDR" + 13-byte data + 4-byte CRC.
+    try #require(data.count >= 33)
+    try #require(Array(data[12 ..< 16]) == Array("IHDR".utf8))
+
+    var widthBE = width.bigEndian
+    var heightBE = height.bigEndian
+    withUnsafeBytes(of: &widthBE) { bytes in
+      data.replaceSubrange(16 ..< 20, with: bytes)
+    }
+    withUnsafeBytes(of: &heightBE) { bytes in
+      data.replaceSubrange(20 ..< 24, with: bytes)
+    }
+
+    var checksumBE = crc32(data[12 ..< 29]).bigEndian
+    withUnsafeBytes(of: &checksumBE) { bytes in
+      data.replaceSubrange(29 ..< 33, with: bytes)
+    }
+    return data
+  }
+
+  private static func samplePDF() throws -> Data {
+    let output = NSMutableData()
+    let consumer = try #require(CGDataConsumer(data: output))
+    var mediaBox = CGRect(x: 0, y: 0, width: 64, height: 64)
+    let context = try #require(CGContext(consumer: consumer, mediaBox: &mediaBox, nil))
+    context.beginPDFPage(nil)
+    context.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.95, alpha: 1))
+    context.fill(mediaBox)
+    context.endPDFPage()
+    context.closePDF()
+    return output as Data
+  }
+
+  @Test("source decode rejects empty input")
+  func rejectsEmptySourceImageData() {
+    #expect(throws: GlyphForgeError.cannotDecodeImage) {
+      try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: Data(),
+        contentIdentifier: "empty-source")
+    }
+    #expect(
+      AdaptiveImageGlyphForge.makeGlyph(
+        imageData: Data(),
+        contentIdentifier: "empty-source") == nil)
+  }
+
+  @Test("source decode rejects oversized source byte buffers")
+  func rejectsOversizedSourceImageBytes() throws {
+    var oversized = try EncodingTestFixtures.pngData(
+      from: EncodingTestFixtures.solidImage(width: 16, height: 16))
+    try #require(oversized.count < AdaptiveImageGlyphForge.maximumSourceImageByteCount)
+    oversized.append(
+      Data(
+        repeating: 0,
+        count: AdaptiveImageGlyphForge.maximumSourceImageByteCount + 1 - oversized.count))
+    #expect(oversized.count == AdaptiveImageGlyphForge.maximumSourceImageByteCount + 1)
+
+    #expect(throws: GlyphForgeError.cannotDecodeImage) {
+      try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: oversized,
+        contentIdentifier: "oversized-source")
+    }
+    #expect(
+      AdaptiveImageGlyphForge.makeGlyph(
+        imageData: oversized,
+        contentIdentifier: "oversized-source") == nil)
+  }
+
+  @Test(
+    "source decode rejects decompression-bomb dimensions before decode",
+    arguments: [
+      (UInt32(8_193), UInt32(1)),
+      (UInt32(8_192), UInt32(8_192)),
+      (UInt32(65_535), UInt32(65_535)),
+    ])
+  func rejectsDecompressionBombDimensions(width: UInt32, height: UInt32) throws {
+    let png = try Self.patchedPNG(width: width, height: height)
+    if let source = CGImageSourceCreateWithData(
+      png as CFData,
+      [kCGImageSourceShouldCache: false] as CFDictionary),
+      let properties = CGImageSourceCopyPropertiesAtIndex(
+        source,
+        0,
+        [kCGImageSourceShouldCache: false] as CFDictionary) as? [CFString: Any]
+    {
+      if let headerWidth = properties[kCGImagePropertyPixelWidth] as? NSNumber {
+        #expect(headerWidth.uint32Value == width)
+      }
+      if let headerHeight = properties[kCGImagePropertyPixelHeight] as? NSNumber {
+        #expect(headerHeight.uint32Value == height)
+      }
+      #expect(AdaptiveImageGlyphForge.acceptsSourceImageProperties(properties) == false)
+    }
+
+    #expect(throws: GlyphForgeError.cannotDecodeImage) {
+      try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: png,
+        contentIdentifier: "bomb-\(width)x\(height)")
+    }
+    #expect(
+      AdaptiveImageGlyphForge.makeGlyph(
+        imageData: png,
+        contentIdentifier: "bomb-\(width)x\(height)") == nil)
+  }
+
+  @Test("source decode rejects overflowing dimensions without trapping")
+  func rejectsOverflowingSourceDimensions() throws {
+    let overflowingPNG = try Self.patchedPNG(width: 0x7FFF_FFFF, height: 0x7FFF_FFFF)
+    #expect(throws: GlyphForgeError.cannotDecodeImage) {
+      try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: overflowingPNG,
+        contentIdentifier: "overflow-source")
+    }
+    #expect(
+      AdaptiveImageGlyphForge.makeGlyph(
+        imageData: overflowingPNG,
+        contentIdentifier: "overflow-source") == nil)
+  }
+
+  @Test("source decode rejects disallowed ImageIO container types such as PDF")
+  func rejectsDisallowedPDFSource() throws {
+    let pdfData = try Self.samplePDF()
+    #expect(!pdfData.isEmpty)
+    if let source = CGImageSourceCreateWithData(
+      pdfData as CFData,
+      [kCGImageSourceShouldCache: false] as CFDictionary),
+      let sourceType = CGImageSourceGetType(source)
+    {
+      #expect(sourceType as String == UTType.pdf.identifier)
+    }
+
+    #expect(throws: GlyphForgeError.cannotDecodeImage) {
+      try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: pdfData,
+        contentIdentifier: "pdf-source")
+    }
+    #expect(
+      AdaptiveImageGlyphForge.makeGlyph(
+        imageData: pdfData,
+        contentIdentifier: "pdf-source") == nil)
+  }
+  #endif
 }
