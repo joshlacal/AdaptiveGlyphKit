@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   validate-tag:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Require a bare semantic-version tag
@@ -65,7 +65,7 @@ jobs:
         run: bash Scripts/test-watchos-api-surface.sh
 
   newest-stable:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     needs: [validate-tag]
     steps:
