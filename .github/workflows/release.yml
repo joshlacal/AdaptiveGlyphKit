@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   validate-tag:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Require a bare semantic-version tag
@@ -29,7 +29,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify exact minimum Xcode 16.0 (16A242d)
         shell: bash
         run: |
@@ -81,11 +83,13 @@ jobs:
         run: bash Scripts/test-watchos-api-surface.sh
 
   newest-stable:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     needs: [validate-tag]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Select newest stable Xcode
         shell: bash
         run: |
@@ -126,7 +130,7 @@ jobs:
           bash Scripts/test-platform-matrix.sh "$result_dir"
       - name: Upload platform matrix evidence
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: platform-matrix-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ env.PLATFORM_RESULT_DIR }}/results
@@ -159,7 +163,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Record Xcode version
         shell: bash
         run: |
@@ -193,7 +199,9 @@ jobs:
       ADAPTIVE_GLYPHKIT_URL: https://github.com/${{ github.repository }}.git
       ADAPTIVE_GLYPHKIT_VERSION: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Resolve and build from the public immutable tag
         shell: bash
         run: |
