@@ -25,6 +25,16 @@ name: Reusable DocC site publish
         required: false
         type: string
         default: ''
+      build_method:
+        description: DocC build method (auto, swiftpm, or xcodebuild); auto uses xcodebuild for Xcode < 26 and swiftpm for Xcode >= 26
+        required: false
+        type: string
+        default: auto
+      xcodebuild_destination:
+        description: Destination passed to xcodebuild docbuild when build_method resolves to xcodebuild
+        required: false
+        type: string
+        default: generic/platform=macOS
 
 permissions:
   contents: read
@@ -45,6 +55,7 @@ jobs:
       - name: Select and show toolchain
         env:
           XCODE_VERSION_INPUT: ${{ inputs.xcode_version }}
+          BUILD_METHOD_INPUT: ${{ inputs.build_method }}
         run: |
           set -euo pipefail
           requested="${XCODE_VERSION_INPUT:-}"
@@ -102,13 +113,36 @@ jobs:
             fi
           fi
 
-          xcodebuild -version
-          xcode_version=$(xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          xcodebuild_out=$(xcodebuild -version)
+          printf '%s\n' "$xcodebuild_out"
+          xcode_version=$(printf '%s\n' "$xcodebuild_out" | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          xcode_major=$(printf '%s\n' "$xcodebuild_out" | awk '/^Xcode / {split($2, v, "."); print v[1]}')
           test -n "$xcode_version"
+          [[ "$xcode_major" =~ ^[0-9]+$ ]] || { echo "error: could not parse Xcode major version from '$xcode_version'" >&2; exit 1; }
           echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
+
+          case "${BUILD_METHOD_INPUT:-auto}" in
+            auto)
+              if (( xcode_major < 26 )); then
+                resolved_method="xcodebuild"
+              else
+                resolved_method="swiftpm"
+              fi
+              ;;
+            swiftpm|xcodebuild)
+              resolved_method="$BUILD_METHOD_INPUT"
+              ;;
+            *)
+              echo "error: unsupported build_method '$BUILD_METHOD_INPUT' (expected auto, swiftpm, or xcodebuild)" >&2
+              exit 1
+              ;;
+          esac
+          echo "DOCC_BUILD_METHOD=$resolved_method" >> "$GITHUB_ENV"
+          echo "Resolved DocC build method: $resolved_method (requested: ${BUILD_METHOD_INPUT:-auto}, Xcode: $xcode_version)"
           xcrun swift --version
 
       - name: Cache SwiftPM build artifacts
+        if: env.DOCC_BUILD_METHOD == 'swiftpm'
         uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: .build
@@ -120,35 +154,53 @@ jobs:
         env:
           MODULE_NAME: ${{ inputs.module_name }}
           HOSTING_BASE_PATH: ${{ inputs.hosting_base_path }}
+          XCODEBUILD_DESTINATION: ${{ inputs.xcodebuild_destination }}
         run: |
           set -euo pipefail
           shopt -s nullglob
 
           slug=$(printf '%s' "$MODULE_NAME" | tr '[:upper:]' '[:lower:]')
-          rm -rf _site
-          if [[ -d .build ]]; then
-            find .build -type d -name symbolgraph -exec rm -rf {} +
+
+          if [[ "$DOCC_BUILD_METHOD" == "xcodebuild" ]]; then
+            rm -rf _site .build/docs
+            xcodebuild docbuild \
+              -scheme "$MODULE_NAME" \
+              -destination "$XCODEBUILD_DESTINATION" \
+              -derivedDataPath .build/docs \
+              -quiet
+
+            archive=$(find .build/docs -type d -name "$MODULE_NAME.doccarchive" -print -quit)
+            test -n "$archive" || { echo "error: $MODULE_NAME.doccarchive not found under .build/docs" >&2; exit 1; }
+
+            xcrun docc process-archive transform-for-static-hosting "$archive" \
+              --output-path _site \
+              --hosting-base-path "$HOSTING_BASE_PATH"
+          else
+            rm -rf _site
+            if [[ -d .build ]]; then
+              find .build -type d -name symbolgraph -exec rm -rf {} +
+            fi
+
+            xcrun swift package dump-symbol-graph --minimum-access-level public
+
+            # Swift Build uses .build/out, while the native builder uses a platform triple.
+            graph=$(find .build -path "*/symbolgraph/$MODULE_NAME.symbols.json" -print -quit)
+            test -s "$graph" || { echo "error: no public symbol graph for $MODULE_NAME" >&2; exit 1; }
+
+            symbol_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/docc-symbols.XXXXXX")
+            trap 'rm -rf "$symbol_dir"' EXIT
+            graph_dir="$(dirname "$graph")"
+            cp "$graph" "$symbol_dir/"
+            for ext in "$graph_dir/$MODULE_NAME@"*.symbols.json; do
+              cp "$ext" "$symbol_dir/"
+            done
+
+            xcrun docc convert "Sources/$MODULE_NAME/$MODULE_NAME.docc" \
+              --additional-symbol-graph-dir "$symbol_dir" \
+              --transform-for-static-hosting \
+              --hosting-base-path "$HOSTING_BASE_PATH" \
+              --output-path _site
           fi
-
-          xcrun swift package dump-symbol-graph --minimum-access-level public
-
-          # Swift Build uses .build/out, while the native builder uses a platform triple.
-          graph=$(find .build -path "*/symbolgraph/$MODULE_NAME.symbols.json" -print -quit)
-          test -s "$graph" || { echo "error: no public symbol graph for $MODULE_NAME" >&2; exit 1; }
-
-          symbol_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/docc-symbols.XXXXXX")
-          trap 'rm -rf "$symbol_dir"' EXIT
-          graph_dir="$(dirname "$graph")"
-          cp "$graph" "$symbol_dir/"
-          for ext in "$graph_dir/$MODULE_NAME@"*.symbols.json; do
-            cp "$ext" "$symbol_dir/"
-          done
-
-          xcrun docc convert "Sources/$MODULE_NAME/$MODULE_NAME.docc" \
-            --additional-symbol-graph-dir "$symbol_dir" \
-            --transform-for-static-hosting \
-            --hosting-base-path "$HOSTING_BASE_PATH" \
-            --output-path _site
 
           cat > _site/index.html <<HTML
           <!doctype html>
@@ -166,6 +218,27 @@ jobs:
 
           test -f "_site/documentation/$slug/index.html"
           test -f "_site/data/documentation/$slug.json"
+          python3 - "_site/data/documentation/$slug.json" "$MODULE_NAME" <<'PY'
+          import json, sys
+
+          path, module_name = sys.argv[1], sys.argv[2]
+          with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+
+          root_url = (data.get("identifier") or {}).get("url")
+          refs = data.get("references") or {}
+          public_symbols = [
+            url for url, ref in refs.items()
+            if isinstance(ref, dict)
+            and ref.get("kind") == "symbol"
+            and url != root_url
+            and ref.get("role") != "collection"
+          ]
+          if not public_symbols:
+            sys.stderr.write(f"error: no public symbols found in {path} for {module_name}\n")
+            sys.exit(1)
+          print(f"Verified {len(public_symbols)} public symbol reference(s) in {path}")
+          PY
           echo "Site ready in _site/documentation/$slug/"
 
       - name: Package the site for GitHub Pages
