@@ -9,11 +9,9 @@
   struct AppKitRenderTests {
 
     private func sampleGlyph() throws -> NSAdaptiveImageGlyph {
-      try #require(
-        AdaptiveImageGlyphForge.makeGlyph(
-          imageData: AdaptiveImageGlyphForgeTests.samplePNG(),
-          contentIdentifier: "AC0FFEE0-0000-4AAA-8BBB-000011112222",
-          accessibilityDescription: "sample"))
+      try TestImageSupport.sampleGlyph(
+        contentIdentifier: "AC0FFEE0-0000-4AAA-8BBB-000011112222",
+        accessibilityDescription: "sample")
     }
 
     /// Render an attributed string in an `NSTextView` (TextKit 2 + importsGraphics)
@@ -34,21 +32,7 @@
       guard let rep = textView.bitmapImageRepForCachingDisplay(in: textView.bounds) else { return -1 }
       textView.cacheDisplay(in: textView.bounds, to: rep)
       guard let cg = rep.cgImage else { return -1 }
-
-      let w = cg.width, h = cg.height, bpr = w * 4
-      var buf = [UInt8](repeating: 0, count: bpr * h)
-      let ctx = CGContext(
-        data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-      ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-      var colored = 0, i = 0
-      while i < buf.count {
-        let r = buf[i], g = buf[i + 1], b = buf[i + 2], a = buf[i + 3]
-        if a > 40, Int(max(r, max(g, b))) - Int(min(r, min(g, b))) > 24 { colored += 1 }
-        i += 4
-      }
-      return colored
+      return TestImageSupport.chromaticPixelCount(in: cg)
     }
 
     @Test("NSTextView renders a forged glyph")

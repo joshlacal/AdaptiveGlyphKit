@@ -1,0 +1,15 @@
+name: Select newest stable Xcode
+description: Selects the newest stable Xcode bundle installed in /Applications and exports DEVELOPER_DIR.
+runs:
+  using: composite
+  steps:
+    - name: Select newest stable Xcode
+      shell: bash
+      run: |
+        newest=$(basename -a /Applications/Xcode_*.app \
+          | grep -E '^Xcode_[0-9]+([.][0-9]+)*[.]app$' \
+          | sort -V | tail -1)
+        test -n "$newest"
+        developer_dir="$(readlink -f "/Applications/$newest")/Contents/Developer"
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+        DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version

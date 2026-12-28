@@ -1,0 +1,14 @@
+name: Test Debug and Release on macOS
+description: Runs swift test in Debug and Release configurations with strict concurrency and warnings as errors.
+runs:
+  using: composite
+  steps:
+    - name: Test Debug and Release on macOS
+      shell: bash
+      run: |
+        swift test \
+          -Xswiftc -strict-concurrency=complete \
+          -Xswiftc -warnings-as-errors
+        swift test -c release \
+          -Xswiftc -strict-concurrency=complete \
+          -Xswiftc -warnings-as-errors
