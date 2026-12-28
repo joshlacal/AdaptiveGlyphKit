@@ -3,7 +3,7 @@
   "ruleset": {
     "name": "Protect main",
     "target": "branch",
-    "enforcement": "active",
+    "enforcement": "evaluate",
     "conditions": {
       "ref_name": {
         "include": [
@@ -45,12 +45,17 @@
     {
       "name": "BluemojiKit",
       "required_status_checks": [
+        "Format & lint",
+        "Test and build SDKs",
         "Build DocC site"
       ]
     },
     {
       "name": "CatbirdBrand",
       "required_status_checks": [
+        "Validate tokens and codegen parity",
+        "Format & lint",
+        "Test and build SDKs",
         "Build DocC site"
       ]
     },

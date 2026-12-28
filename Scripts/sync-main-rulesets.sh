@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
-# Synchronizes GitHub Repository Rulesets protecting `main` (~DEFAULT_BRANCH)
+# Audits or synchronizes GitHub Repository Rulesets protecting `main` (~DEFAULT_BRANCH)
 # across the repositories declared in .github/rulesets/main-branch-rulesets.json.
 #
+# By default, this script runs in read-only audit mode (--check) and never
+# modifies remote rulesets. Applying changes requires BOTH --apply and one or
+# more explicit --repo <name> targets.
+#
 # Credentials are read from GITHUB_TOKEN (or GH_TOKEN) in the environment.
-# The token must have "Administration: Write" permission on the target
-# repositories (or "Administration: Read" when running with --check).
+# The token needs "Administration: Read" for default/--check mode,
+# "Administration: Write" for --apply mode, and is not required for --dry-run.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -12,28 +16,37 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 MANIFEST_PATH="$REPO_ROOT/.github/rulesets/main-branch-rulesets.json"
 API_BASE="${GITHUB_API_URL:-https://api.github.com}"
 ENFORCEMENT_OVERRIDE=""
-MODE="apply"
+MODE="check"
+MODE_SET=""
 FILTER_REPOS=()
 
 usage() {
   cat <<'EOF'
 Usage: Scripts/sync-main-rulesets.sh [OPTIONS]
 
-Applies or audits GitHub Repository Rulesets for `main` (~DEFAULT_BRANCH)
-from a declarative JSON manifest using the GitHub Repository Rulesets API.
+Audits (default, read-only) or applies GitHub Repository Rulesets for `main`
+(~DEFAULT_BRANCH) from a declarative JSON manifest using the GitHub Repository
+Rulesets API.
 
-Options:
-  --evaluate           Apply/check rulesets with enforcement set to "evaluate"
-                       for safe rollout before switching to "active".
-  --active             Apply/check rulesets with enforcement set to "active"
-                       (default, matching the manifest).
-  --check              Read-only drift check against live GitHub rulesets.
-                       Exits non-zero if any repository is missing the ruleset
+Modes (mutually exclusive):
+  --check              Read-only drift audit against live GitHub rulesets
+                       (DEFAULT). Never creates or modifies rulesets. Exits
+                       non-zero if any target repository is missing the ruleset
                        or differs from the manifest.
   --dry-run            Render and print the exact API payload for each target
-                       repository without calling the GitHub API.
+                       repository locally without calling the GitHub API or
+                       requiring a token.
+  --apply              Create or update live GitHub rulesets to match the
+                       manifest. Requires at least one explicit --repo <name>
+                       target; refuses to modify all repositories implicitly.
+
+Options:
   --repo <name>        Limit execution to a specific repository from the
-                       manifest (may be passed multiple times).
+                       manifest (may be passed multiple times; REQUIRED with
+                       --apply).
+  --evaluate           Use enforcement="evaluate" for safe rollout (matches the
+                       default manifest).
+  --active             Override enforcement to "active".
   --manifest <path>    Path to the ruleset manifest JSON file
                        (default: .github/rulesets/main-branch-rulesets.json).
   --api-base <url>     Override GitHub REST API base URL
@@ -41,23 +54,35 @@ Options:
   -h, --help           Show this help message and exit.
 
 Environment:
-  GITHUB_TOKEN         GitHub personal access token with "Administration: Write"
-                       permission on the target repositories (fallback: GH_TOKEN).
+  GITHUB_TOKEN         GitHub personal access token (fallback: GH_TOKEN).
+                       Requires "Administration: Read" for default/--check mode
+                       and "Administration: Write" for --apply mode.
                        Not required when --dry-run is used.
 
 Examples:
-  # Preview payloads locally without a token
+  # Preview payloads locally without a token or network calls
   Scripts/sync-main-rulesets.sh --dry-run
 
-  # Roll out in evaluate mode first
-  GITHUB_TOKEN="$TOKEN" Scripts/sync-main-rulesets.sh --evaluate
-
-  # Switch all repositories to active enforcement
+  # Read-only drift audit across all manifest repositories (default mode)
   GITHUB_TOKEN="$TOKEN" Scripts/sync-main-rulesets.sh
 
-  # Audit drift without making changes
-  GITHUB_TOKEN="$TOKEN" Scripts/sync-main-rulesets.sh --check
+  # Roll out in evaluate mode to one named repository
+  GITHUB_TOKEN="$TOKEN" Scripts/sync-main-rulesets.sh --apply --repo AdaptiveGlyphKit
+
+  # Switch named repositories to active enforcement
+  GITHUB_TOKEN="$TOKEN" Scripts/sync-main-rulesets.sh --apply --active \
+    --repo AdaptiveGlyphKit --repo BluemojiKit
 EOF
+}
+
+set_mode() {
+  local requested="$1"
+  if [ -n "$MODE_SET" ] && [ "$MODE_SET" != "$requested" ]; then
+    echo "error: --${requested} cannot be combined with --${MODE_SET}" >&2
+    exit 2
+  fi
+  MODE="$requested"
+  MODE_SET="$requested"
 }
 
 while [ $# -gt 0 ]; do
@@ -71,11 +96,15 @@ while [ $# -gt 0 ]; do
       shift
       ;;
     --check)
-      MODE="check"
+      set_mode "check"
       shift
       ;;
     --dry-run)
-      MODE="dry-run"
+      set_mode "dry-run"
+      shift
+      ;;
+    --apply)
+      set_mode "apply"
       shift
       ;;
     --repo)
@@ -114,6 +143,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+if [ "$MODE" = "apply" ] && [ "${#FILTER_REPOS[@]}" -eq 0 ]; then
+  echo "error: --apply requires at least one explicit --repo <name> target (refusing to modify all repositories implicitly)" >&2
+  exit 2
+fi
+
 for cmd in jq curl; do
   if ! command -v "$cmd" >/dev/null 2>&1; then
     echo "error: required command '$cmd' is not installed" >&2
@@ -131,15 +165,9 @@ if ! jq -e '.owner and .ruleset.name and (.repositories | type == "array" and le
   exit 1
 fi
 
-TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
-if [ "$MODE" != "dry-run" ] && [ -z "$TOKEN" ]; then
-  echo "error: GITHUB_TOKEN (or GH_TOKEN) must be set with Administration: Write permission" >&2
-  exit 1
-fi
-
 OWNER="$(jq -r '.owner' "$MANIFEST_PATH")"
 RULESET_NAME="$(jq -r '.ruleset.name' "$MANIFEST_PATH")"
-MANIFEST_ENFORCEMENT="$(jq -r '.ruleset.enforcement // "active"' "$MANIFEST_PATH")"
+MANIFEST_ENFORCEMENT="$(jq -r '.ruleset.enforcement // "evaluate"' "$MANIFEST_PATH")"
 EFFECTIVE_ENFORCEMENT="${ENFORCEMENT_OVERRIDE:-$MANIFEST_ENFORCEMENT}"
 
 if [ "$EFFECTIVE_ENFORCEMENT" != "active" ] && [ "$EFFECTIVE_ENFORCEMENT" != "evaluate" ]; then
@@ -147,7 +175,7 @@ if [ "$EFFECTIVE_ENFORCEMENT" != "active" ] && [ "$EFFECTIVE_ENFORCEMENT" != "ev
   exit 1
 fi
 
-# Collect target repositories and validate --repo filters.
+# Collect target repositories and validate --repo filters before any API calls.
 TARGET_REPOS=()
 if [ "${#FILTER_REPOS[@]}" -gt 0 ]; then
   for req_repo in "${FILTER_REPOS[@]}"; do
@@ -155,12 +183,31 @@ if [ "${#FILTER_REPOS[@]}" -gt 0 ]; then
       echo "error: repository '$req_repo' is not declared in $MANIFEST_PATH" >&2
       exit 1
     fi
-    TARGET_REPOS+=("$req_repo")
+    already_added=0
+    for existing in ${TARGET_REPOS[@]+"${TARGET_REPOS[@]}"}; do
+      if [ "$existing" = "$req_repo" ]; then
+        already_added=1
+        break
+      fi
+    done
+    if [ "$already_added" -eq 0 ]; then
+      TARGET_REPOS+=("$req_repo")
+    fi
   done
 else
   while IFS= read -r repo_name; do
     [ -n "$repo_name" ] && TARGET_REPOS+=("$repo_name")
   done < <(jq -r '.repositories[].name' "$MANIFEST_PATH")
+fi
+
+TOKEN="${GITHUB_TOKEN:-${GH_TOKEN:-}}"
+if [ "$MODE" != "dry-run" ] && [ -z "$TOKEN" ]; then
+  if [ "$MODE" = "apply" ]; then
+    echo "error: GITHUB_TOKEN (or GH_TOKEN) must be set with Administration: Write permission for --apply" >&2
+  else
+    echo "error: GITHUB_TOKEN (or GH_TOKEN) must be set with Administration: Read permission (or use --dry-run for local preview)" >&2
+  fi
+  exit 1
 fi
 
 # Build the exact GitHub Repository Rulesets API payload for a repository.
