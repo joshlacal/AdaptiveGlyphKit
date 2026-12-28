@@ -96,6 +96,12 @@ struct AdaptiveGlyphCacheTests {
     try GlyphFixture.data(named: "project-owned-blue-glyph", extension: "heic")
   }
 
+  private func distinctValidFixtureData(paddingBytes: Int) throws -> Data {
+    var data = try validFixtureData()
+    data.append(Data(repeating: 0, count: paddingBytes))
+    return data
+  }
+
   @Test("enforces countLimit with deterministic LRU eviction and recency promotion")
   func enforcesCountLimitLRU() async throws {
     let payload = try validFixtureData()
@@ -402,5 +408,182 @@ struct AdaptiveGlyphCacheTests {
     #expect(alphaResult == payload)
     #expect(await gateAlpha.enteredCount == 1)
     #expect(await cache.count == 2)
+  }
+
+  @Test("insert during in-flight produce prevents stale producer from overwriting inserted value")
+  func insertDuringInFlightDoesNotOverwriteInsertedValue() async throws {
+    let stalePayload = try validFixtureData()
+    let insertedPayload = try distinctValidFixtureData(paddingBytes: 1)
+    #expect(stalePayload != insertedPayload)
+
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "stale-insert", maximumDimension: 128)
+    let gate = TestGate()
+
+    let waiter = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return stalePayload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    #expect(await cache.insert(insertedPayload, for: key))
+    #expect(await cache.imageContent(for: key) == insertedPayload)
+
+    await gate.release()
+    let waiterResult = try await waiter.value
+    #expect(waiterResult == stalePayload)
+    #expect(await cache.imageContent(for: key) == insertedPayload)
+    #expect(await cache.count == 1)
+    #expect(await cache.totalByteCount == insertedPayload.count)
+  }
+
+  @Test("removeValue during in-flight produce prevents delayed completion from repopulating key")
+  func removeValueDuringInFlightDoesNotRepopulate() async throws {
+    let stalePayload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "stale-remove", maximumDimension: 128)
+    let gate = TestGate()
+
+    let waiter = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return stalePayload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    await cache.removeValue(for: key)
+    await gate.release()
+
+    let waiterResult = try await waiter.value
+    #expect(waiterResult == stalePayload)
+    #expect(await cache.imageContent(for: key) == nil)
+    #expect(await cache.count == 0)
+    #expect(await cache.totalByteCount == 0)
+  }
+
+  @Test("removeValue during in-flight produce allows a fresh producer to populate the key")
+  func removeValueDuringInFlightAllowsFreshProducer() async throws {
+    let stalePayload = try validFixtureData()
+    let freshPayload = try distinctValidFixtureData(paddingBytes: 2)
+    #expect(stalePayload != freshPayload)
+
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "stale-then-fresh", maximumDimension: 128)
+    let staleGate = TestGate()
+
+    let staleWaiter = Task {
+      try await cache.imageContent(for: key) {
+        try await staleGate.enterAndWaitForRelease()
+        return stalePayload
+      }
+    }
+    await staleGate.waitUntilEntered()
+
+    await cache.removeValue(for: key)
+
+    // A new caller after removeValue must not coalesce onto the invalidated producer.
+    let freshResult = try await cache.imageContent(for: key) {
+      freshPayload
+    }
+    #expect(freshResult == freshPayload)
+    #expect(await cache.imageContent(for: key) == freshPayload)
+
+    await staleGate.release()
+    let staleResult = try await staleWaiter.value
+    #expect(staleResult == stalePayload)
+    #expect(await cache.imageContent(for: key) == freshPayload)
+    #expect(await cache.count == 1)
+    #expect(await cache.totalByteCount == freshPayload.count)
+  }
+
+  @Test("insert and removeValue on one key preserve independent in-flight keys")
+  func sameKeyMutationsPreserveIndependentInFlightKeys() async throws {
+    let stalePayloadA = try validFixtureData()
+    let insertedPayloadA = try distinctValidFixtureData(paddingBytes: 1)
+    let payloadB = try distinctValidFixtureData(paddingBytes: 2)
+    let stalePayloadC = try distinctValidFixtureData(paddingBytes: 3)
+
+    let cache = AdaptiveGlyphCache()
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "key-a", maximumDimension: 128)
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "key-b", maximumDimension: 128)
+    let keyC = AdaptiveGlyphCache.Key(contentIdentifier: "key-c", maximumDimension: 128)
+    let gateA = TestGate()
+    let gateB = TestGate()
+    let gateC = TestGate()
+
+    let waiterA = Task {
+      try await cache.imageContent(for: keyA) {
+        try await gateA.enterAndWaitForRelease()
+        return stalePayloadA
+      }
+    }
+    let waiterB = Task {
+      try await cache.imageContent(for: keyB) {
+        try await gateB.enterAndWaitForRelease()
+        return payloadB
+      }
+    }
+    let waiterC = Task {
+      try await cache.imageContent(for: keyC) {
+        try await gateC.enterAndWaitForRelease()
+        return stalePayloadC
+      }
+    }
+
+    await gateA.waitUntilEntered()
+    await gateB.waitUntilEntered()
+    await gateC.waitUntilEntered()
+
+    #expect(await cache.insert(insertedPayloadA, for: keyA))
+    await cache.removeValue(for: keyC)
+
+    await gateA.release()
+    await gateB.release()
+    await gateC.release()
+
+    #expect(try await waiterA.value == stalePayloadA)
+    #expect(try await waiterB.value == payloadB)
+    #expect(try await waiterC.value == stalePayloadC)
+
+    #expect(await cache.imageContent(for: keyA) == insertedPayloadA)
+    #expect(await cache.imageContent(for: keyB) == payloadB)
+    #expect(await cache.imageContent(for: keyC) == nil)
+    #expect(await cache.count == 2)
+    #expect(await cache.totalByteCount == insertedPayloadA.count + payloadB.count)
+  }
+
+  @Test("cancelling an existing waiter after insert still cancels cleanly without hanging")
+  func cancellingWaiterAfterInsertCancelsDetachedProducer() async throws {
+    let stalePayload = try validFixtureData()
+    let insertedPayload = try distinctValidFixtureData(paddingBytes: 1)
+
+    let cache = AdaptiveGlyphCache()
+    let key = AdaptiveGlyphCache.Key(contentIdentifier: "cancel-detached", maximumDimension: 128)
+    let gate = TestGate()
+
+    let waiter = Task {
+      try await cache.imageContent(for: key) {
+        try await gate.enterAndWaitForRelease()
+        return stalePayload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    #expect(await cache.insert(insertedPayload, for: key))
+
+    waiter.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await waiter.value
+    }
+
+    for _ in 0 ..< 50 {
+      if await gate.cancelledCount > 0 { break }
+      await Task.yield()
+    }
+    #expect(await gate.cancelledCount == 1)
+    #expect(await cache.imageContent(for: key) == insertedPayload)
   }
 }

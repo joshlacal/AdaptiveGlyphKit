@@ -80,8 +80,10 @@ public actor AdaptiveGlyphCache {
 
   private struct InFlightEntry {
     let id: UInt64
+    let key: Key
     let task: Task<Void, Never>
     var waiters: [UInt64: CheckedContinuation<Data, any Error>]
+    var isInvalidated: Bool
   }
 
   private var nodes: [Key: CacheNode] = [:]
@@ -96,11 +98,12 @@ public actor AdaptiveGlyphCache {
     nodes.count
   }
 
-  private var inFlight: [Key: InFlightEntry] = [:]
+  private var inFlightEntries: [UInt64: InFlightEntry] = [:]
+  private var activeInFlightByKey: [Key: UInt64] = [:]
+  private var waiterToEntryID: [UInt64: UInt64] = [:]
   private var pendingWaiters: Set<UInt64> = []
   private var cancelledWaiters: Set<UInt64> = []
   private var tokenSequence: UInt64 = 0
-  private var generation: UInt64 = 0
 
   /// Creates a bounded glyph cache.
   ///
@@ -148,6 +151,10 @@ public actor AdaptiveGlyphCache {
   /// The bytes must satisfy the package's bounded content policy and fit within
   /// the cache's configured ``countLimit`` and ``totalByteLimit``.
   ///
+  /// In-flight producer tasks for `key` started before `insert(_:for:)` still
+  /// deliver their results to existing waiters, but do not overwrite the
+  /// explicitly inserted entry.
+  ///
   /// - Returns: `true` if `imageContent` passed validation and was stored;
   ///   `false` otherwise.
   @discardableResult
@@ -159,7 +166,12 @@ public actor AdaptiveGlyphCache {
   }
 
   /// Removes the cached entry for `key`, if present.
+  ///
+  /// In-flight producer tasks for `key` started before `removeValue(for:)`
+  /// still deliver their results to existing waiters, but do not repopulate
+  /// the removed key.
   public func removeValue(for key: Key) {
+    invalidateInFlight(for: key)
     removeNode(for: key)
   }
 
@@ -173,7 +185,10 @@ public actor AdaptiveGlyphCache {
     head = nil
     tail = nil
     totalByteCount = 0
-    generation &+= 1
+    for entryID in activeInFlightByKey.values {
+      inFlightEntries[entryID]?.isInvalidated = true
+    }
+    activeInFlightByKey.removeAll()
   }
 
   /// Returns cached validated `imageContent` bytes for `key`, or runs `produce`
@@ -194,6 +209,12 @@ public actor AdaptiveGlyphCache {
 
   @discardableResult
   func storeValidated(_ imageContent: Data, for key: Key) -> Bool {
+    invalidateInFlight(for: key)
+    return storeValidatedEntry(imageContent, for: key)
+  }
+
+  @discardableResult
+  private func storeValidatedEntry(_ imageContent: Data, for key: Key) -> Bool {
     guard countLimit > 0, imageContent.count <= totalByteLimit else {
       removeNode(for: key)
       return false
@@ -238,7 +259,7 @@ public actor AdaptiveGlyphCache {
       }
     } onCancel: {
       Task {
-        await self.cancelWaiter(waiterID, for: key)
+        await self.cancelWaiter(waiterID)
       }
     }
   }
@@ -248,6 +269,11 @@ public actor AdaptiveGlyphCache {
   private func nextToken() -> UInt64 {
     tokenSequence &+= 1
     return tokenSequence
+  }
+
+  private func invalidateInFlight(for key: Key) {
+    guard let entryID = activeInFlightByKey.removeValue(forKey: key) else { return }
+    inFlightEntries[entryID]?.isInvalidated = true
   }
 
   private func attachWaiter(
@@ -269,14 +295,14 @@ public actor AdaptiveGlyphCache {
       return
     }
 
-    if var entry = inFlight[key] {
+    if let entryID = activeInFlightByKey[key], var entry = inFlightEntries[entryID] {
       entry.waiters[waiterID] = continuation
-      inFlight[key] = entry
+      inFlightEntries[entryID] = entry
+      waiterToEntryID[waiterID] = entryID
       return
     }
 
     let entryID = nextToken()
-    let startGeneration = generation
     let task = Task.detached(priority: Task.currentPriority) { [weak self] in
       let result: Result<Data, any Error>
       do {
@@ -291,29 +317,33 @@ public actor AdaptiveGlyphCache {
       } catch {
         result = .failure(error)
       }
-      await self?.finishInFlight(
-        key: key,
-        entryID: entryID,
-        startGeneration: startGeneration,
-        result: result)
+      await self?.finishInFlight(entryID: entryID, result: result)
     }
 
-    inFlight[key] = InFlightEntry(
+    inFlightEntries[entryID] = InFlightEntry(
       id: entryID,
+      key: key,
       task: task,
-      waiters: [waiterID: continuation])
+      waiters: [waiterID: continuation],
+      isInvalidated: false)
+    activeInFlightByKey[key] = entryID
+    waiterToEntryID[waiterID] = entryID
   }
 
-  private func cancelWaiter(_ waiterID: UInt64, for key: Key) {
-    if var entry = inFlight[key],
+  private func cancelWaiter(_ waiterID: UInt64) {
+    if let entryID = waiterToEntryID.removeValue(forKey: waiterID),
+      var entry = inFlightEntries[entryID],
       let continuation = entry.waiters.removeValue(forKey: waiterID)
     {
       continuation.resume(throwing: CancellationError())
       if entry.waiters.isEmpty {
-        inFlight.removeValue(forKey: key)
+        inFlightEntries.removeValue(forKey: entryID)
+        if activeInFlightByKey[entry.key] == entryID {
+          activeInFlightByKey.removeValue(forKey: entry.key)
+        }
         entry.task.cancel()
       } else {
-        inFlight[key] = entry
+        inFlightEntries[entryID] = entry
       }
     } else if pendingWaiters.contains(waiterID) {
       cancelledWaiters.insert(waiterID)
@@ -321,18 +351,21 @@ public actor AdaptiveGlyphCache {
   }
 
   private func finishInFlight(
-    key: Key,
     entryID: UInt64,
-    startGeneration: UInt64,
     result: Result<Data, any Error>
   ) {
-    guard let entry = inFlight[key], entry.id == entryID else {
+    guard let entry = inFlightEntries.removeValue(forKey: entryID) else {
       return
     }
-    inFlight.removeValue(forKey: key)
+    for waiterID in entry.waiters.keys {
+      waiterToEntryID.removeValue(forKey: waiterID)
+    }
+    if activeInFlightByKey[entry.key] == entryID {
+      activeInFlightByKey.removeValue(forKey: entry.key)
+    }
 
-    if case .success(let data) = result, generation == startGeneration {
-      storeValidated(data, for: key)
+    if case .success(let data) = result, !entry.isInvalidated {
+      storeValidatedEntry(data, for: entry.key)
     }
 
     for continuation in entry.waiters.values {
