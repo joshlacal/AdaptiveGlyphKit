@@ -15,7 +15,7 @@ case "$BUILD_METHOD" in
   auto)
     xcode_major=$(xcodebuild -version | awk '/^Xcode / {split($2, v, "."); print v[1]}')
     [[ "$xcode_major" =~ ^[0-9]+$ ]] || { echo "error: could not determine Xcode major version" >&2; exit 1; }
-    if (( xcode_major < 26 )); then
+    if (( xcode_major < 27 )); then
       BUILD_METHOD="xcodebuild"
     else
       BUILD_METHOD="swiftpm"

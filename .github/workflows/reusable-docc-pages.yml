@@ -26,7 +26,7 @@ name: Reusable DocC site publish
         type: string
         default: ''
       build_method:
-        description: DocC build method (auto, swiftpm, or xcodebuild); auto uses xcodebuild for Xcode < 26 and swiftpm for Xcode >= 26
+        description: DocC build method (auto, swiftpm, or xcodebuild); auto uses xcodebuild for Xcode < 27 and swiftpm for Xcode >= 27
         required: false
         type: string
         default: auto
@@ -123,7 +123,7 @@ jobs:
 
           case "${BUILD_METHOD_INPUT:-auto}" in
             auto)
-              if (( xcode_major < 26 )); then
+              if (( xcode_major < 27 )); then
                 resolved_method="xcodebuild"
               else
                 resolved_method="swiftpm"
