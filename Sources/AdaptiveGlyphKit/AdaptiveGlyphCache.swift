@@ -29,6 +29,14 @@ public actor AdaptiveGlyphCache {
 
     /// Normalized accessibility description embedded in the glyph's TIFF
     /// `ImageDescription`, or `nil` when unlabeled.
+    ///
+    /// Including this property in ``Key`` guarantees that `AdaptiveGlyphCache`
+    /// never shares forged HEIC bytes across distinct accessibility
+    /// descriptions. Note that `NSAdaptiveImageGlyph` itself may reuse cached
+    /// per-`contentIdentifier` metadata (including `contentDescription`) when
+    /// multiple instances are constructed for the same `contentIdentifier` in
+    /// one process; use distinct `contentIdentifier` values when distinct
+    /// runtime `contentDescription` values are required.
     public let accessibilityDescription: String?
 
     /// Creates a cache key from a content identifier, an optional normalized

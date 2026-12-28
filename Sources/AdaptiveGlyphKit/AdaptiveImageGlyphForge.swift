@@ -357,6 +357,10 @@ public enum AdaptiveImageGlyphForge {
   /// The 1 MiB bound is AdaptiveGlyphKit's intentional 0.1.0 policy, not a
   /// documented Apple limit. There is no caller-selectable unlimited sentinel.
   /// The `contentIdentifier` and `contentDescription` are read from the bytes.
+  /// `NSAdaptiveImageGlyph` may reuse cached metadata (including
+  /// `contentDescription`) for a `contentIdentifier` already constructed in
+  /// the current process; use distinct `contentIdentifier` values when
+  /// distinct accessibility descriptions are needed at runtime.
   /// Structural parsing and glyph parsing are synchronous; validate and cache
   /// reusable content outside rendering callbacks.
   public static func makeGlyph(imageContent: Data) -> NSAdaptiveImageGlyph? {

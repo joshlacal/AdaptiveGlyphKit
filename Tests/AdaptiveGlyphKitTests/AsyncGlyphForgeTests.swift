@@ -346,20 +346,47 @@ struct AsyncGlyphForgeTests {
     let firstTIFF = try Self.decodedTIFFMetadata(from: firstData)
     #expect(firstTIFF.documentName == id)
     #expect(firstTIFF.imageDescription == "first description")
-    #expect(
-      try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: firstData)).contentDescription
-        == "first description")
 
     let secondTIFF = try Self.decodedTIFFMetadata(from: secondData)
     #expect(secondTIFF.documentName == id)
     #expect(secondTIFF.imageDescription == "second description")
-    #expect(
-      try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: secondData)).contentDescription
-        == "second description")
 
     let unlabeledTIFF = try Self.decodedTIFFMetadata(from: unlabeledData)
     #expect(unlabeledTIFF.documentName == id)
     #expect(unlabeledTIFF.imageDescription == nil)
+
+    // Distinct normalized descriptions must produce distinct forged HEIC bytes
+    // and occupy separate entries in AdaptiveGlyphCache.
+    #expect(firstData != secondData)
+    #expect(firstData != unlabeledData)
+    #expect(secondData != unlabeledData)
+    #expect(await cache.count == 3)
+    #expect(
+      await cache.imageContent(
+        for: id,
+        maximumDimension: 128,
+        accessibilityDescription: "first description") == firstData)
+    #expect(
+      await cache.imageContent(
+        for: id,
+        maximumDimension: 128,
+        accessibilityDescription: "second description") == secondData)
+    #expect(
+      await cache.imageContent(
+        for: id,
+        maximumDimension: 128,
+        accessibilityDescription: nil) == unlabeledData)
+
+    // System acceptance check: every forged payload is accepted by
+    // NSAdaptiveImageGlyph. Note that NSAdaptiveImageGlyph may reuse cached
+    // per-contentIdentifier metadata (including contentDescription) across
+    // instances sharing the same contentIdentifier in one process, so
+    // contentDescription round-trips are verified with distinct identifiers
+    // below.
+    for data in [firstData, secondData, unlabeledData] {
+      let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: data))
+      #expect(glyph.contentIdentifier == id)
+    }
 
     // Equivalent normalized metadata (padded identifier/description and blank description)
     // must hit the existing cache entries without re-encoding.
@@ -392,6 +419,27 @@ struct AsyncGlyphForgeTests {
     #expect(paddedFirstData == firstData)
     #expect(blankDescriptionData == unlabeledData)
 
+    // Verify NSAdaptiveImageGlyph.contentDescription round-trips when distinct
+    // descriptions use distinct contentIdentifiers.
+    let distinctFirst = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: png,
+      contentIdentifier: "\(id)-roundtrip-first",
+      accessibilityDescription: "first description",
+      maximumDimension: 128,
+      cache: cache)
+    let distinctSecond = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: png,
+      contentIdentifier: "\(id)-roundtrip-second",
+      accessibilityDescription: "second description",
+      maximumDimension: 128,
+      cache: cache)
+    #expect(
+      try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: distinctFirst))
+        .contentDescription == "first description")
+    #expect(
+      try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: distinctSecond))
+        .contentDescription == "second description")
+
     // Also verify the CGImage async overload keeps distinct descriptions separate.
     let cgCache = AdaptiveGlyphCache()
     let cgFirst = try await AdaptiveImageGlyphForge.makeImageContent(
@@ -406,6 +454,8 @@ struct AsyncGlyphForgeTests {
       accessibilityDescription: "cg second",
       maximumDimension: 64,
       cache: cgCache)
+    #expect(cgFirst != cgSecond)
+    #expect(await cgCache.count == 2)
     #expect(try Self.decodedTIFFMetadata(from: cgFirst).imageDescription == "cg first")
     #expect(try Self.decodedTIFFMetadata(from: cgSecond).imageDescription == "cg second")
   }
@@ -448,22 +498,71 @@ struct AsyncGlyphForgeTests {
     }
 
     #expect(dataResults.count == cases.count)
+    #expect(await cache.count == 4)
     for (index, testCase) in cases.enumerated() {
       let data = try #require(dataResults[index])
       let tiff = try Self.decodedTIFFMetadata(from: data)
       #expect(tiff.documentName == id)
       #expect(tiff.imageDescription == testCase.expected)
+      #expect(
+        await cache.imageContent(
+          for: id,
+          maximumDimension: 128,
+          accessibilityDescription: testCase.expected) == data)
       let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: data))
       #expect(glyph.contentIdentifier == id)
-      if let expected = testCase.expected {
-        #expect(glyph.contentDescription == expected)
+    }
+    #expect(dataResults[0] == dataResults[3])
+    #expect(dataResults[4] == dataResults[5])
+    #expect(dataResults[0] != dataResults[1])
+    #expect(dataResults[1] != dataResults[2])
+    #expect(dataResults[0] != dataResults[4])
+
+    // Also verify concurrent CGImage makeGlyph calls with the same identifier
+    // keep distinct TIFF ImageDescription bytes in AdaptiveGlyphCache without
+    // colliding.
+    let cgCache = AdaptiveGlyphCache()
+    let cgID = "concurrent-cg-accessibility-id"
+    let cgDescriptions = ["first cg", "second cg", "third cg"]
+    let cgGlyphIdentifiers = try await withThrowingTaskGroup(
+      of: (index: Int, identifier: String).self
+    ) { group in
+      for (index, description) in cgDescriptions.enumerated() {
+        group.addTask {
+          let glyph = try #require(
+            await AdaptiveImageGlyphForge.makeGlyph(
+              cgImage: cgImage,
+              contentIdentifier: cgID,
+              accessibilityDescription: description,
+              maximumDimension: 64,
+              cache: cgCache))
+          return (index: index, identifier: glyph.contentIdentifier)
+        }
       }
+
+      var collected = [Int: String]()
+      for try await result in group {
+        collected[result.index] = result.identifier
+      }
+      return collected
     }
 
-    // Also verify concurrent CGImage makeGlyph calls with different descriptions.
-    let cgCache = AdaptiveGlyphCache()
-    let cgDescriptions = ["first cg", "second cg", "third cg"]
-    let cgGlyphDescriptions = try await withThrowingTaskGroup(
+    #expect(await cgCache.count == cgDescriptions.count)
+    for (index, expected) in cgDescriptions.enumerated() {
+      #expect(cgGlyphIdentifiers[index] == cgID)
+      let cachedData = try #require(
+        await cgCache.imageContent(
+          for: cgID,
+          maximumDimension: 64,
+          accessibilityDescription: expected))
+      let tiff = try Self.decodedTIFFMetadata(from: cachedData)
+      #expect(tiff.documentName == cgID)
+      #expect(tiff.imageDescription == expected)
+    }
+
+    // Verify concurrent NSAdaptiveImageGlyph.contentDescription round-trips
+    // when each distinct description uses its own contentIdentifier.
+    let roundTripDescriptions = try await withThrowingTaskGroup(
       of: (index: Int, description: String).self
     ) { group in
       for (index, description) in cgDescriptions.enumerated() {
@@ -471,7 +570,7 @@ struct AsyncGlyphForgeTests {
           let glyph = try #require(
             await AdaptiveImageGlyphForge.makeGlyph(
               cgImage: cgImage,
-              contentIdentifier: id,
+              contentIdentifier: "\(cgID)-roundtrip-\(index)",
               accessibilityDescription: description,
               maximumDimension: 64,
               cache: cgCache))
@@ -487,7 +586,7 @@ struct AsyncGlyphForgeTests {
     }
 
     for (index, expected) in cgDescriptions.enumerated() {
-      #expect(cgGlyphDescriptions[index] == expected)
+      #expect(roundTripDescriptions[index] == expected)
     }
   }
 

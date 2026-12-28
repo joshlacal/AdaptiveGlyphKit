@@ -134,6 +134,16 @@ let labeledGlyph = AttributedString.adaptiveImageGlyph(
 Omitting `accessibilityDescription` produces an unlabeled inline object. The
 `contentIdentifier` is a stable cache key; it is not accessibility text.
 
+`NSAdaptiveImageGlyph` treats `contentIdentifier` as a process-wide identity
+key and may reuse cached metadata (including `contentDescription`) when
+multiple `NSAdaptiveImageGlyph` instances are constructed for the same
+`contentIdentifier` in one process, even if the underlying HEIC bytes carry
+different TIFF `ImageDescription` values. Use a distinct `contentIdentifier`
+whenever two glyphs need different accessibility descriptions in the same
+process. `AdaptiveGlyphCache` still includes normalized
+`accessibilityDescription` in its cache key so forged HEIC bytes with distinct
+descriptions never collide in memory.
+
 ## Lower-level API
 
 - `AdaptiveGlyphCache` (bounded actor cache with LRU eviction and in-flight deduplication)
