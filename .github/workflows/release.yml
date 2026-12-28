@@ -29,9 +29,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v4
       - name: Verify exact minimum Xcode 16.0 (16A242d)
         shell: bash
         run: |
@@ -77,9 +75,7 @@ jobs:
     timeout-minutes: 120
     needs: [validate-tag]
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v4
       - name: Select newest stable Xcode
         shell: bash
         run: |
@@ -110,7 +106,7 @@ jobs:
           bash Scripts/test-platform-matrix.sh "$result_dir"
       - name: Upload platform matrix evidence
         if: ${{ failure() }}
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@v4
         with:
           name: platform-matrix-${{ github.job }}-${{ github.run_attempt }}
           path: ${{ env.PLATFORM_RESULT_DIR }}/results
@@ -143,9 +139,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v4
       - name: Verify fixture provenance
         shell: bash
         run: |
@@ -165,9 +159,7 @@ jobs:
       ADAPTIVE_GLYPHKIT_URL: https://github.com/${{ github.repository }}.git
       ADAPTIVE_GLYPHKIT_VERSION: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
+      - uses: actions/checkout@v4
       - name: Resolve and build from the public immutable tag
         shell: bash
         run: |
