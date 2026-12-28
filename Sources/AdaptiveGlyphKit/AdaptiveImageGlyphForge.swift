@@ -54,14 +54,19 @@ public enum AdaptiveImageGlyphForge {
   /// Maximum accepted pixel dimension for each forged glyph representation.
   public static let maximumForgePixelDimension: CGFloat = 1_024
 
+  /// Default lossy HEIC compression quality used when encoding glyph content.
+  public static let defaultCompressionQuality: CGFloat = 0.8
+
   // MARK: Image content (HEIC bytes)
 
   /// Encode glyph image content from source image data.
   ///
   /// ImageIO decodes the data, normalizes EXIF orientation, and downsamples
   /// without upscaling. The longer-edge default is 512 pixels, and every caller
-  /// value is hard-clamped to the shared 1,024-pixel forge ceiling. This
-  /// synchronous source-image API is compile-time unavailable on watchOS.
+  /// value is hard-clamped to the shared 1,024-pixel forge ceiling. Compression
+  /// quality defaults to ``defaultCompressionQuality`` and is clamped to
+  /// `0.0...1.0`. This synchronous source-image API is compile-time unavailable
+  /// on watchOS.
   ///
   /// - Throws: ``GlyphForgeError/invalidContentIdentifier``,
   ///   ``GlyphForgeError/cannotDecodeImage``, ``GlyphForgeError/encodingFailed``,
@@ -75,7 +80,8 @@ public enum AdaptiveImageGlyphForge {
     imageData: Data,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
-    maximumDimension: CGFloat = defaultMaximumDimension
+    maximumDimension: CGFloat = defaultMaximumDimension,
+    compressionQuality: CGFloat = defaultCompressionQuality
   ) throws -> Data {
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
@@ -84,6 +90,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: normalizedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: normalizedPixelDimension(maximumDimension),
+      compressionQuality: compressionQuality,
       checkCancellation: false)
   }
 
@@ -129,6 +136,7 @@ public enum AdaptiveImageGlyphForge {
           contentIdentifier: normalizedIdentifier,
           accessibilityDescription: normalizedDescription,
           maximumPixelDimension: maximumPixelDimension,
+          compressionQuality: defaultCompressionQuality,
           checkCancellation: true)
       }
     }
@@ -137,6 +145,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: normalizedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: maximumPixelDimension,
+      compressionQuality: defaultCompressionQuality,
       checkCancellation: true)
   }
 
@@ -145,8 +154,9 @@ public enum AdaptiveImageGlyphForge {
   /// This path performs no EXIF work and never upscales. When the image exceeds
   /// the requested bound, it uses CoreGraphics to resize it. The longer-edge
   /// default is 512 pixels, and every caller value is hard-clamped to the shared
-  /// 1,024-pixel forge ceiling. This synchronous source-image API is
-  /// compile-time unavailable on watchOS.
+  /// 1,024-pixel forge ceiling. Compression quality defaults to
+  /// ``defaultCompressionQuality`` and is clamped to `0.0...1.0`. This
+  /// synchronous source-image API is compile-time unavailable on watchOS.
   ///
   /// - Throws: ``GlyphForgeError/invalidContentIdentifier``,
   ///   ``GlyphForgeError/encodingFailed``, or
@@ -159,7 +169,8 @@ public enum AdaptiveImageGlyphForge {
     cgImage: CGImage,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
-    maximumDimension: CGFloat = defaultMaximumDimension
+    maximumDimension: CGFloat = defaultMaximumDimension,
+    compressionQuality: CGFloat = defaultCompressionQuality
   ) throws -> Data {
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
@@ -168,6 +179,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: normalizedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: normalizedPixelDimension(maximumDimension),
+      compressionQuality: compressionQuality,
       checkCancellation: false)
   }
 
@@ -212,6 +224,7 @@ public enum AdaptiveImageGlyphForge {
           contentIdentifier: normalizedIdentifier,
           accessibilityDescription: normalizedDescription,
           maximumPixelDimension: maximumPixelDimension,
+          compressionQuality: defaultCompressionQuality,
           checkCancellation: true)
       }
     }
@@ -220,6 +233,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: normalizedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: maximumPixelDimension,
+      compressionQuality: defaultCompressionQuality,
       checkCancellation: true)
   }
 
@@ -240,13 +254,15 @@ public enum AdaptiveImageGlyphForge {
     imageData: Data,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
-    maximumDimension: CGFloat = defaultMaximumDimension
+    maximumDimension: CGFloat = defaultMaximumDimension,
+    compressionQuality: CGFloat = defaultCompressionQuality
   ) -> NSAdaptiveImageGlyph? {
     guard let content = try? makeImageContent(
       imageData: imageData,
       contentIdentifier: contentIdentifier,
       accessibilityDescription: accessibilityDescription,
-      maximumDimension: maximumDimension) else { return nil }
+      maximumDimension: maximumDimension,
+      compressionQuality: compressionQuality) else { return nil }
     return systemGlyph(imageContent: content)
   }
 
@@ -300,13 +316,15 @@ public enum AdaptiveImageGlyphForge {
     cgImage: CGImage,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
-    maximumDimension: CGFloat = defaultMaximumDimension
+    maximumDimension: CGFloat = defaultMaximumDimension,
+    compressionQuality: CGFloat = defaultCompressionQuality
   ) -> NSAdaptiveImageGlyph? {
     guard let content = try? makeImageContent(
       cgImage: cgImage,
       contentIdentifier: contentIdentifier,
       accessibilityDescription: accessibilityDescription,
-      maximumDimension: maximumDimension) else { return nil }
+      maximumDimension: maximumDimension,
+      compressionQuality: compressionQuality) else { return nil }
     return systemGlyph(imageContent: content)
   }
 
@@ -449,6 +467,49 @@ public enum AdaptiveImageGlyphForge {
     return Int(clamped.rounded(.down))
   }
 
+  static func normalizedCompressionQuality(_ compressionQuality: CGFloat) -> CGFloat {
+    guard !compressionQuality.isNaN else {
+      return defaultCompressionQuality
+    }
+    return min(max(compressionQuality, 0), 1)
+  }
+
+  static func bitmapInfo(for alphaInfo: CGImageAlphaInfo) -> UInt32 {
+    switch alphaInfo {
+    case .none, .noneSkipFirst, .noneSkipLast:
+      return CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+    default:
+      return CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+    }
+  }
+
+  static func estimatedOutputCapacity(width: Int, height: Int) -> Int {
+    let minimumCapacity = 16_384
+    let maximumCapacity = maximumImageContentByteCount / 2
+    guard width > 0, height > 0 else { return minimumCapacity }
+    let (pixels, overflow) = width.multipliedReportingOverflow(by: height)
+    guard !overflow else { return maximumCapacity }
+    return min(max(pixels / 2, minimumCapacity), maximumCapacity)
+  }
+
+  /// Holds an exclusively owned, no-longer-mutated `NSMutableData` alive for
+  /// `Data`'s custom deallocator without triggering a copy.
+  private struct RetainedMutableData: @unchecked Sendable {
+    let storage: NSMutableData
+  }
+
+  static func transferFinalizedData(_ buffer: NSMutableData) -> Data {
+    let byteCount = buffer.length
+    guard byteCount > 0 else { return Data() }
+    let retained = RetainedMutableData(storage: buffer)
+    return Data(
+      bytesNoCopy: buffer.mutableBytes,
+      count: byteCount,
+      deallocator: .custom { _, _ in
+        withExtendedLifetime(retained) {}
+      })
+  }
+
   static func resizedImage(
     _ image: CGImage,
     maximumPixelDimension: Int
@@ -470,14 +531,22 @@ public enum AdaptiveImageGlyphForge {
       preferredColorSpace = nil
     }
 
+    let targetBitmapInfo = bitmapInfo(for: image.alphaInfo)
     let context: CGContext?
     if let preferredColorSpace,
       let preferredContext = makeResizeContext(
-        width: width, height: height, colorSpace: preferredColorSpace)
+        width: width,
+        height: height,
+        colorSpace: preferredColorSpace,
+        bitmapInfo: targetBitmapInfo)
     {
       context = preferredContext
     } else if let sRGB = CGColorSpace(name: CGColorSpace.sRGB) {
-      context = makeResizeContext(width: width, height: height, colorSpace: sRGB)
+      context = makeResizeContext(
+        width: width,
+        height: height,
+        colorSpace: sRGB,
+        bitmapInfo: targetBitmapInfo)
     } else {
       context = nil
     }
@@ -490,7 +559,6 @@ public enum AdaptiveImageGlyphForge {
       width: CGFloat(width),
       height: CGFloat(height))
     context.interpolationQuality = .high
-    context.clear(bounds)
     context.draw(image, in: bounds)
     return context.makeImage()
   }
@@ -582,6 +650,7 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String?,
     maximumPixelDimension: Int,
+    compressionQuality: CGFloat,
     checkCancellation: Bool
   ) throws -> Data {
     if checkCancellation {
@@ -599,6 +668,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: contentIdentifier,
       accessibilityDescription: accessibilityDescription,
       maximumPixelDimension: maximumPixelDimension,
+      compressionQuality: compressionQuality,
       checkCancellation: checkCancellation)
   }
 
@@ -607,6 +677,7 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String?,
     maximumPixelDimension: Int,
+    compressionQuality: CGFloat,
     checkCancellation: Bool
   ) throws -> Data {
     if checkCancellation {
@@ -623,7 +694,10 @@ public enum AdaptiveImageGlyphForge {
       onStage?(.beforeEncode)
       try Task.checkCancellation()
     }
-    let out = NSMutableData()
+    let initialCapacity = estimatedOutputCapacity(width: image.width, height: image.height)
+    guard let out = NSMutableData(capacity: initialCapacity) else {
+      throw GlyphForgeError.encodingFailed
+    }
     guard let dest = CGImageDestinationCreateWithData(
       out, UTType.heic.identifier as CFString, 1, nil) else {
       throw GlyphForgeError.encodingFailed
@@ -635,29 +709,37 @@ public enum AdaptiveImageGlyphForge {
     if let accessibilityDescription {
       tiff[kCGImagePropertyTIFFImageDescription] = accessibilityDescription
     }
-    let properties: [CFString: Any] = [kCGImagePropertyTIFFDictionary: tiff]
+    let quality = normalizedCompressionQuality(compressionQuality)
+    let properties: [CFString: Any] = [
+      kCGImagePropertyTIFFDictionary: tiff,
+      kCGImageDestinationLossyCompressionQuality: Double(quality),
+    ]
     CGImageDestinationAddImage(dest, image, properties as CFDictionary)
     guard CGImageDestinationFinalize(dest) else { throw GlyphForgeError.encodingFailed }
     if checkCancellation {
       onStage?(.beforeValidation)
       try Task.checkCancellation()
     }
-    return try validatedEncodedOutput(out as Data)
+    guard out.length <= maximumImageContentByteCount else {
+      throw GlyphForgeError.outputExceedsConsumerLimits
+    }
+    return try validatedEncodedOutput(transferFinalizedData(out))
   }
 
   private static func makeResizeContext(
     width: Int,
     height: Int,
-    colorSpace: CGColorSpace
+    colorSpace: CGColorSpace,
+    bitmapInfo: UInt32
   ) -> CGContext? {
     CGContext(
       data: nil,
       width: width,
       height: height,
       bitsPerComponent: 8,
-      bytesPerRow: width * 4,
+      bytesPerRow: 0,
       space: colorSpace,
-      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+      bitmapInfo: bitmapInfo)
   }
 
   /// Decode `imageData`, apply EXIF orientation, and downsample so the longer
