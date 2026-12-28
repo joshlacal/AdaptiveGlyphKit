@@ -29,7 +29,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify exact minimum Xcode 16.0 (16A242d)
         shell: bash
         run: |
@@ -67,7 +69,9 @@ jobs:
     timeout-minutes: 120
     needs: [validate-tag]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/select-newest-xcode
       - uses: ./.github/actions/test-macos
       - uses: ./.github/actions/run-platform-matrix
@@ -83,7 +87,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/verify-fixture-provenance
 
   tagged-clean-consumer:
@@ -96,7 +102,9 @@ jobs:
       ADAPTIVE_GLYPHKIT_URL: https://github.com/${{ github.repository }}.git
       ADAPTIVE_GLYPHKIT_VERSION: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Resolve and build from the public immutable tag
         shell: bash
         run: |
