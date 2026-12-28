@@ -10,11 +10,9 @@ struct AttributedStringGlyphTests {
 
   #if !os(watchOS)
     private func sampleGlyph() throws -> NSAdaptiveImageGlyph {
-      try #require(
-        AdaptiveImageGlyphForge.makeGlyph(
-          imageData: AdaptiveImageGlyphForgeTests.samplePNG(),
-          contentIdentifier: "9A11B2C3-0000-4DDD-8EEE-abcdefabcdef",
-          accessibilityDescription: "sample"))
+      try TestImageSupport.sampleGlyph(
+        contentIdentifier: "9A11B2C3-0000-4DDD-8EEE-abcdefabcdef",
+        accessibilityDescription: "sample")
     }
 
     @Test("uses the object-replacement character as its single glyph run", .requiresHEICEncoder)
@@ -35,7 +33,7 @@ struct AttributedStringGlyphTests {
     @Test("convenience produces a glyph run on success", .requiresHEICEncoder)
     func convenienceProducesGlyph() {
       let s = AttributedString.adaptiveImageGlyph(
-        from: AdaptiveImageGlyphForgeTests.samplePNG(),
+        from: TestImageSupport.blueCirclePNG(),
         contentIdentifier: "CAFE0001-0000-4AAA-8BBB-000000000001",
         accessibilityDescription: "cat",
         fallback: ":blobcat:")
@@ -56,7 +54,7 @@ struct AttributedStringGlyphTests {
     @Test("pre-forged convenience produces a glyph run on success", .requiresHEICEncoder)
     func preForgedConvenienceProducesGlyph() throws {
       let content = try AdaptiveImageGlyphForge.makeImageContent(
-        imageData: AdaptiveImageGlyphForgeTests.samplePNG(),
+        imageData: TestImageSupport.blueCirclePNG(),
         contentIdentifier: "CAFE0002-0000-4AAA-8BBB-000000000002",
         accessibilityDescription: "cat")
       let s = AttributedString.adaptiveImageGlyph(
@@ -84,26 +82,7 @@ struct AttributedStringGlyphTests {
       let renderer = ImageRenderer(content: view.frame(width: 120, height: 60).background(.white))
       renderer.scale = 2
       guard let cg = renderer.cgImage else { return -1 }
-      let w = cg.width
-      let h = cg.height
-      let bpr = w * 4
-      var buf = [UInt8](repeating: 0, count: bpr * h)
-      let ctx = CGContext(
-        data: &buf, width: w, height: h, bitsPerComponent: 8, bytesPerRow: bpr,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-      ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
-      var colored = 0
-      var i = 0
-      while i < buf.count {
-        let r = buf[i]
-        let g = buf[i + 1]
-        let b = buf[i + 2]
-        let a = buf[i + 3]
-        if a > 40, Int(max(r, max(g, b))) - Int(min(r, min(g, b))) > 24 { colored += 1 }
-        i += 4
-      }
-      return colored
+      return TestImageSupport.chromaticPixelCount(in: cg)
     }
   #endif
 }

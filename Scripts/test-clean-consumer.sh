@@ -42,25 +42,19 @@ let package = Package(
 MANIFEST
 }
 
-# Compare canonical paths: runner images expose the same Xcode under alias
-# symlinks, and xcrun reports the canonical one.
-canonicalize() {
-  printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd -P)" "$(basename "$1")"
-}
-
 main() {
   : "$ADAPTIVE_GLYPHKIT_URL"
   : "$ADAPTIVE_GLYPHKIT_VERSION"
 
   validate_consumer_inputs "$ADAPTIVE_GLYPHKIT_URL" "$ADAPTIVE_GLYPHKIT_VERSION"
 
-  : "${DEVELOPER_DIR:?workflow must select and verify an exact Xcode first}"
-  : "${SWIFT_BIN:?workflow must export the verified Xcode Swift binary first}"
-  test -d "$DEVELOPER_DIR"
-  EXPECTED_SWIFT="$DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/swift"
-  test "$(canonicalize "$SWIFT_BIN")" = "$(canonicalize "$EXPECTED_SWIFT")"
-  test -x "$SWIFT_BIN"
-  test "$(canonicalize "$(/usr/bin/xcrun --find swift)")" = "$(canonicalize "$SWIFT_BIN")"
+  local script_dir
+  script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  # shellcheck source=Scripts/lib/toolchain.sh
+  source "$script_dir/lib/toolchain.sh"
+  toolchain_require_active_swift \
+    --developer-dir-message "workflow must select and verify an exact Xcode first" \
+    --require-swift-bin
 
   ROOT="$(mktemp -d)"
   trap 'status=$?; trap - EXIT; rm -rf "$ROOT"; exit "$status"' EXIT

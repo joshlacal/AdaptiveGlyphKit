@@ -9,23 +9,6 @@ import UniformTypeIdentifiers
 @Suite("Pre-forged image content policy")
 struct ImageContentPolicyTests {
   #if !os(watchOS)
-    private static func blueCircle(width: Int, height: Int) throws -> CGImage {
-      let context = try #require(
-        CGContext(
-          data: nil,
-          width: width,
-          height: height,
-          bitsPerComponent: 8,
-          bytesPerRow: width * 4,
-          space: CGColorSpaceCreateDeviceRGB(),
-          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
-      let bounds = CGRect(x: 0, y: 0, width: width, height: height)
-      context.clear(bounds)
-      context.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.95, alpha: 1))
-      context.fillEllipse(in: bounds.insetBy(dx: bounds.width / 16, dy: bounds.height / 16))
-      return try #require(context.makeImage())
-    }
-
     private static func adaptiveGlyphContent(
       representationSizes: [(width: Int, height: Int)]
     ) throws -> Data {
@@ -45,7 +28,7 @@ struct ImageContentPolicyTests {
       for size in representationSizes {
         CGImageDestinationAddImage(
           destination,
-          try blueCircle(width: size.width, height: size.height),
+          TestImageSupport.blueCircleImage(width: size.width, height: size.height),
           properties as CFDictionary)
       }
       try #require(CGImageDestinationFinalize(destination))

@@ -141,7 +141,7 @@ struct AsyncGlyphForgeTests {
       "synchronous 0.1.0 source-image forging APIs compile and run inside async functions without await",
       .requiresHEICEncoder)
     func synchronousForgingAPIsCompileInAsyncContextWithoutAwait() async throws {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 64)
+      let png = TestImageSupport.blueCirclePNG(size: 64)
       let cgImage = EncodingTestFixtures.solidImage(width: 64, height: 64)
 
       let dataContent = try AdaptiveImageGlyphForge.makeImageContent(
@@ -200,7 +200,7 @@ struct AsyncGlyphForgeTests {
       "async makeImageContent(imageData:) runs decode, resize, encode, and validation off @MainActor",
       .requiresHEICEncoder)
     func asyncMakeImageContentRunsOffMainActor() async throws {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+      let png = TestImageSupport.blueCirclePNG(size: 128)
       let recorder = StageRecorder()
 
       let content = try await AdaptiveImageGlyphForge.$onStage.withValue(
@@ -259,7 +259,7 @@ struct AsyncGlyphForgeTests {
       "async AttributedString.adaptiveImageGlyph(from:cache:) succeeds from @MainActor and caches bytes",
       .requiresHEICEncoder)
     func asyncAttributedStringFromImageDataCaches() async throws {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+      let png = TestImageSupport.blueCirclePNG(size: 128)
       let cache = AdaptiveGlyphCache()
       let id = "async-attributed-string-id"
 
@@ -300,7 +300,7 @@ struct AsyncGlyphForgeTests {
 
     @Test("pre-cancelled task exits before decode and never reaches HEIC encode")
     func preCancelledTaskSkipsDecodeAndEncode() async {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 64)
+      let png = TestImageSupport.blueCirclePNG(size: 64)
       let recorder = StageRecorder()
 
       let task = Task<Data, any Error> {
@@ -326,7 +326,7 @@ struct AsyncGlyphForgeTests {
 
     @Test("cancelling before resize aborts before HEIC encoding")
     func cancellingBeforeResizeAbortsBeforeEncode() async {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 64)
+      let png = TestImageSupport.blueCirclePNG(size: 64)
       let recorder = StageRecorder()
       let taskBox = TaskBox()
       let (readyStream, readyContinuation) = AsyncStream<Void>.makeStream()
@@ -362,7 +362,7 @@ struct AsyncGlyphForgeTests {
       "concurrent makeImageContent calls with shared cache return identical bytes",
       .requiresHEICEncoder)
     func concurrentMakeImageContentSharesCache() async throws {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+      let png = TestImageSupport.blueCirclePNG(size: 128)
       let cache = AdaptiveGlyphCache()
       let id = "concurrent-forge-id"
 
@@ -415,7 +415,7 @@ struct AsyncGlyphForgeTests {
       "sequential async forge requests with different accessibility descriptions do not share cached TIFF ImageDescription",
       .requiresHEICEncoder)
     func sequentialDifferentAccessibilityDescriptionsDoNotCollide() async throws {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+      let png = TestImageSupport.blueCirclePNG(size: 128)
       let cgImage = EncodingTestFixtures.solidImage(width: 128, height: 128)
       let cache = AdaptiveGlyphCache()
       let id = "seq-accessibility-id"
@@ -564,7 +564,7 @@ struct AsyncGlyphForgeTests {
       "concurrent in-flight async forge requests with different accessibility descriptions keep distinct TIFF ImageDescription",
       .requiresHEICEncoder)
     func concurrentDifferentAccessibilityDescriptionsDoNotCollide() async throws {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+      let png = TestImageSupport.blueCirclePNG(size: 128)
       let cgImage = EncodingTestFixtures.solidImage(width: 128, height: 128)
       let cache = AdaptiveGlyphCache()
       let id = "concurrent-accessibility-id"
@@ -696,7 +696,7 @@ struct AsyncGlyphForgeTests {
       "async forge rejects empty and whitespace-only content identifiers before caching or decoding"
     )
     func asyncRejectsBlankContentIdentifiers() async {
-      let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 64)
+      let png = TestImageSupport.blueCirclePNG(size: 64)
       let cgImage = EncodingTestFixtures.solidImage(width: 64, height: 64)
       let cache = AdaptiveGlyphCache()
 
