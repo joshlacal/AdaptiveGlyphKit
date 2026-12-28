@@ -8,6 +8,11 @@ let targetNames = [
   "WatchUnavailableMakeGlyphData",
   "WatchUnavailableMakeGlyphCGImage",
   "WatchUnavailableAttributedStringFromImageData",
+  "WatchUnavailableAsyncMakeImageContentData",
+  "WatchUnavailableAsyncMakeImageContentCGImage",
+  "WatchUnavailableAsyncMakeGlyphData",
+  "WatchUnavailableAsyncMakeGlyphCGImage",
+  "WatchUnavailableAsyncAttributedStringFromImageData",
 ]
 
 let package = Package(

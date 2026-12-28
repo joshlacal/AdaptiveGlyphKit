@@ -22,6 +22,7 @@ extension Trait where Self == ConditionTrait {
   static var requiresHEICEncoder: Self {
     .enabled(
       if: HEICEncoderAvailability.isAvailable,
-      "The simulator's HEIC encoder hangs on hosted runners; this encode runs on macOS and devices.")
+      "The simulator's HEIC encoder hangs on hosted runners; this encode runs on macOS and devices."
+    )
   }
 }

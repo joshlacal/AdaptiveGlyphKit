@@ -41,7 +41,8 @@ struct FixtureProvenanceTests {
         == "Original solid-blue circle drawn by the AdaptiveGlyphKit fixture generator.")
     #expect(
       !provenance.generatorPlatform.trimmingCharacters(
-        in: .whitespacesAndNewlines).isEmpty)
+        in: .whitespacesAndNewlines
+      ).isEmpty)
     #expect(
       provenance.generatorCommand
         == "xcrun swift Scripts/generate-test-fixtures.swift Tests/AdaptiveGlyphKitTests/Fixtures")

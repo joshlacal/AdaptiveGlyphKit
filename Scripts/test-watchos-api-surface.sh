@@ -45,6 +45,11 @@ negative_targets=(
   "WatchUnavailableMakeGlyphData"
   "WatchUnavailableMakeGlyphCGImage"
   "WatchUnavailableAttributedStringFromImageData"
+  "WatchUnavailableAsyncMakeImageContentData"
+  "WatchUnavailableAsyncMakeImageContentCGImage"
+  "WatchUnavailableAsyncMakeGlyphData"
+  "WatchUnavailableAsyncMakeGlyphCGImage"
+  "WatchUnavailableAsyncAttributedStringFromImageData"
 )
 
 for target in "${negative_targets[@]}"; do
