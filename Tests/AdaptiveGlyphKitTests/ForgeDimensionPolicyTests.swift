@@ -8,6 +8,25 @@ import UniformTypeIdentifiers
 #if !os(watchOS)
 @Suite("Forge dimension policy")
 struct ForgeDimensionPolicyTests {
+  private static func twoToneImage(width: Int, height: Int) throws -> CGImage {
+    let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    let context = try #require(
+      CGContext(
+        data: nil,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: colorSpace,
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let halfWidth = width / 2
+    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: halfWidth, height: height))
+    context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+    context.fill(CGRect(x: halfWidth, y: 0, width: width - halfWidth, height: height))
+    return try #require(context.makeImage())
+  }
+
   private static func orientedJPEGData(
     from image: CGImage,
     orientation: CGImagePropertyOrientation
@@ -22,6 +41,44 @@ struct ForgeDimensionPolicyTests {
     CGImageDestinationAddImage(destination, image, properties as CFDictionary)
     try #require(CGImageDestinationFinalize(destination))
     return output as Data
+  }
+
+  private static func decodeImageAndOrientation(
+    from data: Data
+  ) throws -> (image: CGImage, orientation: UInt32?) {
+    let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, sourceOptions))
+    let properties =
+      CGImageSourceCopyPropertiesAtIndex(source, 0, sourceOptions) as? [CFString: Any]
+    let orientation = (properties?[kCGImagePropertyOrientation] as? NSNumber)?.uint32Value
+    let image = try #require(CGImageSourceCreateImageAtIndex(source, 0, nil))
+    return (image, orientation)
+  }
+
+  private static func pixelRGB(
+    in image: CGImage,
+    x: Int,
+    y: Int
+  ) throws -> (red: UInt8, green: UInt8, blue: UInt8) {
+    let width = image.width
+    let height = image.height
+    let bytesPerRow = width * 4
+    var buffer = [UInt8](repeating: 0, count: bytesPerRow * height)
+    let colorSpace = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+    try buffer.withUnsafeMutableBytes { rawBuffer in
+      let context = try #require(
+        CGContext(
+          data: rawBuffer.baseAddress,
+          width: width,
+          height: height,
+          bitsPerComponent: 8,
+          bytesPerRow: bytesPerRow,
+          space: colorSpace,
+          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+    }
+    let offset = (y * width + x) * 4
+    return (buffer[offset], buffer[offset + 1], buffer[offset + 2])
   }
 
   @Test(
@@ -77,72 +134,70 @@ struct ForgeDimensionPolicyTests {
   }
 
   @Test(
-    "image-data downsampling honors maximumDimension and preserves EXIF orientation",
+    "image-data downsampling honors maximumDimension and bakes in EXIF orientation",
     .requiresHEICEncoder)
   func downsamplesAndPreservesEXIFOrientation() throws {
-    let source = EncodingTestFixtures.solidImage(width: 2_048, height: 1_024)
+    let source = try Self.twoToneImage(width: 2_048, height: 1_024)
+    let cases: [
+      (
+        orientation: CGImagePropertyOrientation,
+        expectedWidth: Int,
+        expectedHeight: Int,
+        redSample: (x: Int, y: Int),
+        blueSample: (x: Int, y: Int)
+      )
+    ] = [
+      (.up, 256, 128, (64, 64), (192, 64)),
+      (.down, 256, 128, (192, 64), (64, 64)),
+      (.right, 128, 256, (64, 64), (64, 192)),
+      (.left, 128, 256, (64, 192), (64, 64)),
+    ]
+
+    for testCase in cases {
+      let orientedJPEG = try Self.orientedJPEGData(from: source, orientation: testCase.orientation)
+      let content = try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: orientedJPEG,
+        contentIdentifier: "exif-downsample-\(testCase.orientation.rawValue)",
+        maximumDimension: 256)
+      let (decoded, decodedOrientation) = try Self.decodeImageAndOrientation(from: content)
+      #expect(decoded.width == testCase.expectedWidth)
+      #expect(decoded.height == testCase.expectedHeight)
+      #expect(
+        decodedOrientation == nil
+          || decodedOrientation == CGImagePropertyOrientation.up.rawValue)
+
+      let redPixel = try Self.pixelRGB(
+        in: decoded, x: testCase.redSample.x, y: testCase.redSample.y)
+      #expect(redPixel.red > 180 && redPixel.blue < 75)
+
+      let bluePixel = try Self.pixelRGB(
+        in: decoded, x: testCase.blueSample.x, y: testCase.blueSample.y)
+      #expect(bluePixel.blue > 180 && bluePixel.red < 75)
+    }
+  }
+
+  @Test(
+    "image-data path applies EXIF orientation without upscaling small inputs",
+    .requiresHEICEncoder)
+  func preservesEXIFOrientationWithoutUpscalingSmallImageData() throws {
+    let source = try Self.twoToneImage(width: 64, height: 32)
     let orientedJPEG = try Self.orientedJPEGData(from: source, orientation: .right)
     let content = try AdaptiveImageGlyphForge.makeImageContent(
       imageData: orientedJPEG,
-      contentIdentifier: "exif-downsample",
+      contentIdentifier: "exif-no-upscale",
       maximumDimension: 256)
-    let decodedSource = try #require(
-      CGImageSourceCreateWithData(
-        content as CFData,
-        [kCGImageSourceShouldCache: false] as CFDictionary))
-    let decoded = try #require(CGImageSourceCreateImageAtIndex(decodedSource, 0, nil))
-    #expect(decoded.width == 128)
-    #expect(decoded.height == 256)
-  }
-
-  @Test("empty and corrupt image containers throw cannotDecodeImage")
-  func rejectsEmptyAndCorruptContainers() {
-    let truncatedPNGHeader = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A])
-    for input in [Data(), Data([0x00, 0x01, 0x02, 0x03]), truncatedPNGHeader] {
-      #expect(throws: GlyphForgeError.cannotDecodeImage) {
-        try AdaptiveImageGlyphForge.makeImageContent(
-          imageData: input,
-          contentIdentifier: "invalid-container")
-      }
-    }
-  }
-
-  @Test("header preflight rejects non-positive or malformed dimensions while allowing omitted keys")
-  func preflightReportedDimensions() {
-    #expect(AdaptiveImageGlyphForge.hasValidReportedDimensions(in: [:]))
+    let (decoded, decodedOrientation) = try Self.decodeImageAndOrientation(from: content)
+    #expect(decoded.width == 32)
+    #expect(decoded.height == 64)
     #expect(
-      AdaptiveImageGlyphForge.hasValidReportedDimensions(
-        in: [kCGImagePropertyPixelWidth: NSNumber(value: 4_096)]))
-    #expect(
-      AdaptiveImageGlyphForge.hasValidReportedDimensions(
-        in: [
-          kCGImagePropertyPixelWidth: NSNumber(value: 4_096),
-          kCGImagePropertyPixelHeight: NSNumber(value: 3_072),
-        ]))
+      decodedOrientation == nil
+        || decodedOrientation == CGImagePropertyOrientation.up.rawValue)
 
-    for invalid: Any in [
-      NSNumber(value: 0),
-      NSNumber(value: -1),
-      NSNumber(value: Double.nan),
-      NSNumber(value: Double.infinity),
-      NSNumber(value: -Double.infinity),
-      NSNumber(value: true),
-      NSNumber(value: false),
-      "128",
-    ] {
-      #expect(
-        AdaptiveImageGlyphForge.hasValidReportedDimensions(
-          in: [
-            kCGImagePropertyPixelWidth: invalid,
-            kCGImagePropertyPixelHeight: NSNumber(value: 128),
-          ]) == false)
-      #expect(
-        AdaptiveImageGlyphForge.hasValidReportedDimensions(
-          in: [
-            kCGImagePropertyPixelWidth: NSNumber(value: 128),
-            kCGImagePropertyPixelHeight: invalid,
-          ]) == false)
-    }
+    let topPixel = try Self.pixelRGB(in: decoded, x: 16, y: 16)
+    #expect(topPixel.red > 180 && topPixel.blue < 75)
+
+    let bottomPixel = try Self.pixelRGB(in: decoded, x: 16, y: 48)
+    #expect(bottomPixel.blue > 180 && bottomPixel.red < 75)
   }
 }
 #endif

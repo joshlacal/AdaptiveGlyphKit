@@ -278,21 +278,6 @@ public enum AdaptiveImageGlyphForge {
     return output
   }
 
-  static func hasValidReportedDimensions(in properties: [CFString: Any]) -> Bool {
-    for key in [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight] {
-      guard let value = properties[key] else { continue }
-      guard
-        let number = value as? NSNumber,
-        CFGetTypeID(number) != CFBooleanGetTypeID()
-      else {
-        return false
-      }
-      let dimension = number.doubleValue
-      guard dimension.isFinite, dimension > 0 else { return false }
-    }
-    return true
-  }
-
   // MARK: Private
 
   /// Decode `imageData`, apply EXIF orientation, and downsample so the longer
@@ -301,17 +286,7 @@ public enum AdaptiveImageGlyphForge {
     from imageData: Data,
     maximumPixelDimension: Int
   ) -> CGImage? {
-    guard !imageData.isEmpty else { return nil }
-    let sourceOptions = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(imageData as CFData, sourceOptions) else {
-      return nil
-    }
-    guard CGImageSourceGetCount(source) > 0 else { return nil }
-    if let properties = CGImageSourceCopyPropertiesAtIndex(
-      source, 0, sourceOptions) as? [CFString: Any]
-    {
-      guard hasValidReportedDimensions(in: properties) else { return nil }
-    }
+    guard let source = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
     let options: [CFString: Any] = [
       kCGImageSourceCreateThumbnailFromImageAlways: true,
       kCGImageSourceCreateThumbnailWithTransform: true, // bakes in EXIF orientation
