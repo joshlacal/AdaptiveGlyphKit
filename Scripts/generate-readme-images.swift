@@ -1,6 +1,4 @@
-#!/usr/bin/env swift
-// Renders the README example images on macOS. Self-contained like
-// generate-test-fixtures.swift: it reproduces the minimal forged content shape
+#!/usr/bin/env swift  // Renders the README example images on macOS. Self-contained like  // generate-test-fixtures.swift: it reproduces the minimal forged content shape
 // (HEIC + TIFF DocumentName) instead of importing the package, then renders
 // real adaptive image glyphs offscreen through TextKit 2.
 //

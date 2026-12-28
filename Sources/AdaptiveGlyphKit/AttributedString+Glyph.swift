@@ -62,25 +62,63 @@ extension AttributedString {
     return run
   }
 
+  /// Asynchronously validate and build an inline adaptive image glyph from
+  /// previously forged image content off `@MainActor`, falling back to readable
+  /// text if cancelled or rejected.
+  ///
+  /// When `cache` is provided, validated bytes are cached by the content's
+  /// `contentIdentifier`. This is the watchOS-supported asynchronous
+  /// consume-and-render path.
+  public static func adaptiveImageGlyph(
+    imageContent: Data,
+    fallback: String,
+    cache: AdaptiveGlyphCache?
+  ) async -> AttributedString {
+    guard
+      !Task.isCancelled,
+      let glyph = await AdaptiveImageGlyphForge.makeGlyph(
+        imageContent: imageContent,
+        cache: cache),
+      !Task.isCancelled,
+      let run = AttributedString(adaptiveImageGlyph: glyph)
+    else {
+      return AttributedString(fallback)
+    }
+    return run
+  }
+
   /// Forge an inline adaptive image glyph from image data, **falling back to
   /// readable text** whenever anything fails (decoding, encoding, preflight,
   /// system acceptance, or attribution).
   ///
-  /// This is the recommended high-level entry point: it always returns a usable
-  /// `AttributedString`, never an invisible placeholder.
   /// ImageIO decodes the data and normalizes EXIF orientation without
   /// upscaling. The longer-edge default is 512 pixels and hard-clamps at 1,024.
   /// Decode, resize, encode, validate, parse, and bridge work is synchronous;
-  /// call this outside SwiftUI `body`. Source-image forging is compile-time
-  /// unavailable on watchOS.
+  /// call this outside SwiftUI `body`, or prefer the `async` overload with
+  /// ``AdaptiveGlyphCache`` inside a SwiftUI `.task` modifier:
   ///
   /// ```swift
-  /// Text(.adaptiveImageGlyph(
-  ///   from: pngData,
-  ///   contentIdentifier: stableID,
-  ///   accessibilityDescription: "A round blue cat",
-  ///   fallback: ":blobcat:"))
+  /// struct GlyphRow: View {
+  ///   let pngData: Data
+  ///   let stableID: String
+  ///   let cache: AdaptiveGlyphCache
+  ///   @State private var renderedGlyph = AttributedString(":blobcat:")
+  ///
+  ///   var body: some View {
+  ///     Text(renderedGlyph)
+  ///       .task(id: stableID) {
+  ///         renderedGlyph = await .adaptiveImageGlyph(
+  ///           from: pngData,
+  ///           contentIdentifier: stableID,
+  ///           accessibilityDescription: "A round blue cat",
+  ///           fallback: ":blobcat:",
+  ///           cache: cache)
+  ///       }
+  ///   }
+  /// }
   /// ```
+  ///
+  /// Source-image forging is compile-time unavailable on watchOS.
   ///
   /// - Parameters:
   ///   - imageData: Any image data decodable by ImageIO.
@@ -88,6 +126,8 @@ extension AttributedString {
   ///   - accessibilityDescription: Accessibility text for the glyph.
   ///   - fallback: Text to render if a glyph can't be produced.
   ///   - maximumDimension: Longer-edge pixel cap for the source image.
+  ///   - compressionQuality: Lossy HEIC compression quality (`0.0...1.0`),
+  ///     defaulting to ``AdaptiveImageGlyphForge/defaultCompressionQuality``.
   @available(
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
@@ -97,14 +137,89 @@ extension AttributedString {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     fallback: String,
-    maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension
+    maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension,
+    compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality
   ) -> AttributedString {
     guard
       let glyph = AdaptiveImageGlyphForge.makeGlyph(
         imageData: imageData,
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
-        maximumDimension: maximumDimension),
+        maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality),
+      let run = AttributedString(adaptiveImageGlyph: glyph)
+    else {
+      return AttributedString(fallback)
+    }
+    return run
+  }
+
+  /// Asynchronously forge an inline adaptive image glyph from image data off
+  /// `@MainActor`, **falling back to readable text** if cancelled or if
+  /// decoding, encoding, preflight, system acceptance, or attribution fails.
+  ///
+  /// This is the recommended SwiftUI entry point: invoke it from `.task` with a
+  /// shared ``AdaptiveGlyphCache`` so decoding and HEIC encoding never block
+  /// `@MainActor` and repeated `contentIdentifier` lookups coalesce and reuse
+  /// cached bytes.
+  ///
+  /// ```swift
+  /// struct GlyphRow: View {
+  ///   let pngData: Data
+  ///   let stableID: String
+  ///   let cache: AdaptiveGlyphCache
+  ///   @State private var renderedGlyph = AttributedString(":blobcat:")
+  ///
+  ///   var body: some View {
+  ///     Text(renderedGlyph)
+  ///       .task(id: stableID) {
+  ///         renderedGlyph = await .adaptiveImageGlyph(
+  ///           from: pngData,
+  ///           contentIdentifier: stableID,
+  ///           accessibilityDescription: "A round blue cat",
+  ///           fallback: ":blobcat:",
+  ///           cache: cache)
+  ///       }
+  ///   }
+  /// }
+  /// ```
+  ///
+  /// Source-image forging is compile-time unavailable on watchOS.
+  ///
+  /// - Parameters:
+  ///   - imageData: Any image data decodable by ImageIO.
+  ///   - contentIdentifier: A stable, unique identifier (the glyph cache key).
+  ///   - accessibilityDescription: Accessibility text for the glyph.
+  ///   - fallback: Text to render if a glyph can't be produced or the task is cancelled.
+  ///   - maximumDimension: Longer-edge pixel cap for the source image.
+  ///   - compressionQuality: Lossy HEIC compression quality (`0.0...1.0`),
+  ///     defaulting to ``AdaptiveImageGlyphForge/defaultCompressionQuality``.
+  ///   - cache: Optional ``AdaptiveGlyphCache`` for bounded LRU caching and
+  ///     in-flight deduplication. Pass `cache: nil` to run asynchronously
+  ///     without caching.
+  @available(
+    watchOS, unavailable,
+    message: "Forge on an encoding-capable platform, then pass imageContent."
+  )
+  public static func adaptiveImageGlyph(
+    from imageData: Data,
+    contentIdentifier: String,
+    accessibilityDescription: String? = nil,
+    fallback: String,
+    maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension,
+    compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality,
+    cache: AdaptiveGlyphCache?
+  ) async -> AttributedString {
+    guard
+      !Task.isCancelled,
+      let glyph = await AdaptiveImageGlyphForge.makeGlyph(
+        imageData: imageData,
+        contentIdentifier: contentIdentifier,
+        accessibilityDescription: accessibilityDescription,
+        maximumDimension: maximumDimension,
+        compressionQuality: compressionQuality,
+        cache: cache),
+      !Task.isCancelled,
       let run = AttributedString(adaptiveImageGlyph: glyph)
     else {
       return AttributedString(fallback)
