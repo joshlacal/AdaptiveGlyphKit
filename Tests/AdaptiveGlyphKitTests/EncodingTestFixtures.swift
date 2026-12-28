@@ -42,6 +42,58 @@ enum EncodingTestFixtures {
     return context.makeImage()!
   }
 
+  static func translucentImage(width: Int, height: Int) -> CGImage {
+    let context = CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    context.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.95, alpha: 0.5))
+    let insetX = CGFloat(width) * 0.25
+    let insetY = CGFloat(height) * 0.25
+    context.fill(
+      CGRect(
+        x: insetX,
+        y: insetY,
+        width: CGFloat(width) - 2 * insetX,
+        height: CGFloat(height) - 2 * insetY))
+    return context.makeImage()!
+  }
+
+  static func displayP3Image(width: Int, height: Int, opaque: Bool = false) -> CGImage {
+    let displayP3 = CGColorSpace(name: CGColorSpace.displayP3)!
+    let bitmapInfo: UInt32 = opaque
+      ? (CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue)
+      : CGImageAlphaInfo.premultipliedLast.rawValue
+    let context = CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: displayP3,
+      bitmapInfo: bitmapInfo)!
+    let alpha: CGFloat = opaque ? 1 : 0.75
+    let p3Red = CGColor(colorSpace: displayP3, components: [1, 0, 0, alpha])!
+    context.setFillColor(p3Red)
+    if opaque {
+      context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    } else {
+      let insetX = CGFloat(width) * 0.25
+      let insetY = CGFloat(height) * 0.25
+      context.fill(
+        CGRect(
+          x: insetX,
+          y: insetY,
+          width: CGFloat(width) - 2 * insetX,
+          height: CGFloat(height) - 2 * insetY))
+    }
+    return context.makeImage()!
+  }
+
   static func deterministicNoiseImage(size: Int, seed: UInt64) -> CGImage {
     precondition(size > 0)
     var state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
