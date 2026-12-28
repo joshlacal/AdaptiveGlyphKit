@@ -1,0 +1,198 @@
+name: Reusable DocC site publish
+
+# Shared reusable workflow for building, packaging, and deploying SwiftPM DocC
+# static sites to GitHub Pages. Pull requests and non-main runs build and verify
+# _site/ without deploying; only non-PR runs on refs/heads/main deploy.
+
+'on':
+  workflow_call:
+    inputs:
+      module_name:
+        description: Swift module name (matches Sources/<module_name>/<module_name>.docc)
+        required: true
+        type: string
+      hosting_base_path:
+        description: GitHub Pages hosting base path (usually the repository name)
+        required: true
+        type: string
+      runner_label:
+        description: GitHub Actions runner label (e.g. macos-15 or xcode-27)
+        required: false
+        type: string
+        default: macos-15
+      xcode_version:
+        description: Optional Xcode version prefix to select (e.g. 16, 26, 27); omit to use runner default
+        required: false
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  build-site:
+    name: Build DocC site
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Select and show toolchain
+        env:
+          XCODE_VERSION_INPUT: ${{ inputs.xcode_version }}
+        run: |
+          set -euo pipefail
+          requested="${XCODE_VERSION_INPUT:-}"
+          developer_dir=""
+
+          if [[ -n "$requested" ]]; then
+            # Prefer stable Xcode matching the requested prefix, falling back to any matching bundle (e.g. beta).
+            match=$(
+              find /Applications -maxdepth 1 -name "Xcode_${requested}*.app" -print 2>/dev/null \
+                | grep -E "/Xcode_${requested}([._][0-9]+)*\.app$" \
+                | sort -V \
+                | tail -n 1 || true
+            )
+            if [[ -z "$match" ]]; then
+              match=$(
+                find /Applications -maxdepth 1 -name "Xcode_${requested}*.app" -print 2>/dev/null \
+                  | sort -V \
+                  | tail -n 1 || true
+              )
+            fi
+            if [[ -n "$match" && -d "$match/Contents/Developer" ]]; then
+              developer_dir="$(cd "$match/Contents/Developer" && pwd -P)"
+            else
+              default_dir="$(xcode-select -p 2>/dev/null || true)"
+              if [[ -n "$default_dir" && -d "$default_dir" ]]; then
+                default_ver="$(DEVELOPER_DIR="$default_dir" xcodebuild -version 2>/dev/null | awk '/^Xcode / {print $2}')"
+                if [[ "$default_ver" == "$requested" || "$default_ver" == "${requested}."* ]]; then
+                  developer_dir="$(cd "$default_dir" && pwd -P)"
+                fi
+              fi
+            fi
+            if [[ -z "$developer_dir" ]]; then
+              echo "error: no Xcode matching version '$requested' found under /Applications" >&2
+              ls -d /Applications/Xcode*.app 2>/dev/null || true
+              exit 1
+            fi
+            echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+            export DEVELOPER_DIR="$developer_dir"
+          else
+            default_dir="$(xcode-select -p 2>/dev/null || true)"
+            if [[ -n "$default_dir" && -d "$default_dir" ]]; then
+              developer_dir="$(cd "$default_dir" && pwd -P)"
+            else
+              match=$(
+                find /Applications -maxdepth 1 -name 'Xcode_*.app' -print 2>/dev/null \
+                  | grep -E '/Xcode_[0-9]+([.][0-9]+)*\.app$' \
+                  | sort -V \
+                  | tail -n 1 || true
+              )
+              if [[ -n "$match" && -d "$match/Contents/Developer" ]]; then
+                developer_dir="$(cd "$match/Contents/Developer" && pwd -P)"
+                echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+                export DEVELOPER_DIR="$developer_dir"
+              fi
+            fi
+          fi
+
+          xcodebuild -version
+          xcode_version=$(xcodebuild -version | awk '/^Xcode / {v=$2} /^Build version / {b=$3} END {print (b != "" ? v "-" b : v)}')
+          test -n "$xcode_version"
+          echo "XCODE_VERSION=$xcode_version" >> "$GITHUB_ENV"
+          xcrun swift --version
+
+      - name: Cache SwiftPM build artifacts
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: .build
+          key: ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-${{ hashFiles('Package.resolved', 'Package.swift') }}
+          restore-keys: |
+            ${{ runner.os }}-xcode-${{ env.XCODE_VERSION }}-${{ github.job }}-swiftpm-
+
+      - name: Build the DocC site
+        env:
+          MODULE_NAME: ${{ inputs.module_name }}
+          HOSTING_BASE_PATH: ${{ inputs.hosting_base_path }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+
+          slug=$(printf '%s' "$MODULE_NAME" | tr '[:upper:]' '[:lower:]')
+          rm -rf _site
+          if [[ -d .build ]]; then
+            find .build -type d -name symbolgraph -exec rm -rf {} +
+          fi
+
+          xcrun swift package dump-symbol-graph --minimum-access-level public
+
+          # Swift Build uses .build/out, while the native builder uses a platform triple.
+          graph=$(find .build -path "*/symbolgraph/$MODULE_NAME.symbols.json" -print -quit)
+          test -s "$graph" || { echo "error: no public symbol graph for $MODULE_NAME" >&2; exit 1; }
+
+          symbol_dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/docc-symbols.XXXXXX")
+          trap 'rm -rf "$symbol_dir"' EXIT
+          graph_dir="$(dirname "$graph")"
+          cp "$graph" "$symbol_dir/"
+          for ext in "$graph_dir/$MODULE_NAME@"*.symbols.json; do
+            cp "$ext" "$symbol_dir/"
+          done
+
+          xcrun docc convert "Sources/$MODULE_NAME/$MODULE_NAME.docc" \
+            --additional-symbol-graph-dir "$symbol_dir" \
+            --transform-for-static-hosting \
+            --hosting-base-path "$HOSTING_BASE_PATH" \
+            --output-path _site
+
+          cat > _site/index.html <<HTML
+          <!doctype html>
+          <html lang="en">
+          <head>
+          <meta charset="utf-8">
+          <title>$MODULE_NAME documentation</title>
+          <link rel="canonical" href="documentation/$slug/">
+          <meta http-equiv="refresh" content="0; url=documentation/$slug/">
+          </head>
+          <body><p><a href="documentation/$slug/">$MODULE_NAME documentation</a></p></body>
+          </html>
+          HTML
+          touch _site/.nojekyll
+
+          test -f "_site/documentation/$slug/index.html"
+          test -f "_site/data/documentation/$slug.json"
+          echo "Site ready in _site/documentation/$slug/"
+
+      - name: Package the site for GitHub Pages
+        run: |
+          set -euo pipefail
+          # GitHub Pages takes one tar file in an artifact named github-pages.
+          COPYFILE_DISABLE=1 tar -cf "$RUNNER_TEMP/artifact.tar" -C _site .
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
+
+  deploy:
+    name: Deploy to GitHub Pages
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build-site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
