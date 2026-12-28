@@ -7,7 +7,7 @@
 - Refresh installation and source licensing documentation.
 - Render bridged glyph test at the baseline 40 pt size.
 - Build supported platforms against bundled SDKs and bound hung test hosts in CI.
-- Publish GitHub Releases automatically from tag-triggered release workflows.
+- Validate and preview proposed release notes from `CHANGELOG.md` in the release workflow.
 
 ## 0.1.0 - 2026-07-16
 
