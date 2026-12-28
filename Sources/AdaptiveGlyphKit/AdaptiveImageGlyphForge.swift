@@ -264,6 +264,9 @@ public enum AdaptiveImageGlyphForge {
     guard maximumDimension.isFinite else {
       return Int(maximumForgePixelDimension)
     }
+    guard maximumDimension > 0 else {
+      return Int(defaultMaximumDimension)
+    }
     let clamped = min(max(maximumDimension, 1), maximumForgePixelDimension)
     return Int(clamped.rounded(.down))
   }
