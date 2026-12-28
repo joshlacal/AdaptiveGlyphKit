@@ -157,7 +157,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: contentIdentifier,
       accessibilityDescription: accessibilityDescription,
       maximumDimension: maximumDimension) else { return nil }
-    return makeGlyph(imageContent: content)
+    return systemGlyph(imageContent: content)
   }
 
   /// Forge an adaptive image glyph from an already-decoded `CGImage`.
@@ -182,7 +182,7 @@ public enum AdaptiveImageGlyphForge {
       contentIdentifier: contentIdentifier,
       accessibilityDescription: accessibilityDescription,
       maximumDimension: maximumDimension) else { return nil }
-    return makeGlyph(imageContent: content)
+    return systemGlyph(imageContent: content)
   }
 
   /// Build a glyph from bounded pre-forged adaptive-glyph content.
