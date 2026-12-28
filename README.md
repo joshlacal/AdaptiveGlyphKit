@@ -34,29 +34,41 @@ dependencies: [
 
 AdaptiveGlyphKit has no third-party dependencies.
 
-## Prepare glyphs before rendering
+## Prepare glyphs asynchronously with caching
 
 ```swift
 import AdaptiveGlyphKit
 import SwiftUI
 
-let renderedGlyph: AttributedString = .adaptiveImageGlyph(
-  from: pngData,
-  contentIdentifier: stableID,
-  accessibilityDescription: "A round blue cat",
-  fallback: ":blobcat:")
-
 struct GlyphRow: View {
-  let renderedGlyph: AttributedString
+  let pngData: Data
+  let stableID: String
+  let cache: AdaptiveGlyphCache
+  @State private var renderedGlyph = AttributedString(":blobcat:")
 
   var body: some View {
     Text(renderedGlyph)
+      .task(id: stableID) {
+        renderedGlyph = await .adaptiveImageGlyph(
+          from: pngData,
+          contentIdentifier: stableID,
+          accessibilityDescription: "A round blue cat",
+          fallback: ":blobcat:",
+          cache: cache)
+      }
   }
 }
 ```
 
-Image decode, EXIF normalization, resize, HEIC encode, structural parse, and
-glyph parse are synchronous and must be performed or cached outside SwiftUI body.
+The `async` entry points run ImageIO decoding, EXIF normalization, resizing,
+HEIC encoding, structural validation, and glyph parsing off `@MainActor` with
+cancellation checkpoints between stages. Pass `cache:` (either a shared
+`AdaptiveGlyphCache` or `nil`) to opt into the `async` overloads; a shared cache
+bounds cached `imageContent` bytes by count and total memory budget and
+coalesces concurrent requests for the same normalized `contentIdentifier`,
+dimension, accessibility description, and `compressionQuality`. Synchronous
+overloads remain source-compatible even inside `async` functions when you
+prepare glyphs off the main thread yourself.
 
 Because the glyph is a real adaptive image glyph, it tracks the surrounding
 font — body text, titles, and large Dynamic Type sizes all render it at the
@@ -75,18 +87,18 @@ right scale:
 | visionOS 2 | Yes | Yes | Yes |
 | watchOS 11 | No, compile-time unavailable | Yes | Yes |
 
-watchOS can consume and render pre-forged content only. Load persisted content
-outside `body`, then build the attributed value:
+watchOS can consume and render pre-forged content only. Validate and cache
+persisted content asynchronously in `.task` (or synchronously outside `body`):
 
 ```swift
-let watchText = AttributedString.adaptiveImageGlyph(
+let watchText = await AttributedString.adaptiveImageGlyph(
   imageContent: persistedGlyphData,
-  fallback: ":blobcat:")
+  fallback: ":blobcat:",
+  cache: cache)
 ```
 
 Forge on an encoding-capable platform, persist or transfer the resulting bytes,
-then validate and cache them on watchOS before rendering. Structural parsing,
-glyph parsing, and attributed-string bridging are synchronous too.
+then validate and cache them on watchOS before rendering.
 
 ## Bounded 0.1.0 content policy
 
@@ -125,15 +137,27 @@ let labeledGlyph = AttributedString.adaptiveImageGlyph(
 Omitting `accessibilityDescription` produces an unlabeled inline object. The
 `contentIdentifier` is a stable cache key; it is not accessibility text.
 
+`NSAdaptiveImageGlyph` treats `contentIdentifier` as a process-wide identity
+key and may reuse cached metadata (including `contentDescription`) when
+multiple `NSAdaptiveImageGlyph` instances are constructed for the same
+`contentIdentifier` in one process, even if the underlying HEIC bytes carry
+different TIFF `ImageDescription` values. Use a distinct `contentIdentifier`
+whenever two glyphs need different accessibility descriptions in the same
+process. `AdaptiveGlyphCache` still includes normalized `accessibilityDescription` and
+`compressionQuality` in its cache key so forged HEIC bytes with distinct
+descriptions or compression qualities never collide in memory.
+
 ## Lower-level API
 
-- `AdaptiveImageGlyphForge.makeImageContent(imageData:...) throws -> Data`
-- `AdaptiveImageGlyphForge.makeImageContent(cgImage:...) throws -> Data`
-- `AdaptiveImageGlyphForge.makeGlyph(imageData:...) -> NSAdaptiveImageGlyph?`
-- `AdaptiveImageGlyphForge.makeGlyph(cgImage:...) -> NSAdaptiveImageGlyph?`
-- `AdaptiveImageGlyphForge.makeGlyph(imageContent:) -> NSAdaptiveImageGlyph?`
-- `AttributedString(adaptiveImageGlyph:) -> AttributedString?`
-- `AttributedString.adaptiveImageGlyph(imageContent:fallback:) -> AttributedString`
+- `AdaptiveGlyphCache` (bounded actor cache with LRU eviction and in-flight deduplication)
+- `AdaptiveImageGlyphForge.makeImageContent(imageData:...cache:) async throws -> Data`
+- `AdaptiveImageGlyphForge.makeImageContent(cgImage:...cache:) async throws -> Data`
+- `AdaptiveImageGlyphForge.makeGlyph(imageData:...cache:) async -> NSAdaptiveImageGlyph?`
+- `AdaptiveImageGlyphForge.makeGlyph(cgImage:...cache:) async -> NSAdaptiveImageGlyph?`
+- `AdaptiveImageGlyphForge.makeGlyph(imageContent:cache:) async -> NSAdaptiveImageGlyph?`
+- `AttributedString.adaptiveImageGlyph(from:...cache:) async -> AttributedString`
+- `AttributedString.adaptiveImageGlyph(imageContent:fallback:cache:) async -> AttributedString`
+- Synchronous counterparts for all forging, parsing, and `AttributedString(adaptiveImageGlyph:)` APIs
 
 To splice a glyph into existing text, replace a range with a glyph run:
 
@@ -174,6 +198,44 @@ reproduce private sizing or alignment metadata, so baseline or optical alignment
 may differ from system Genmoji at extreme sizes. All glyph builders return `nil`
 on rejection, and the high-level attributed-string functions return readable
 fallback text. Never assume glyph construction is guaranteed.
+
+## Development
+
+Run strict formatting and style checks locally with the toolchain-native `swift format` over the same hand-written file set enforced by CI (excluding `Tests/CompileFixtures/`):
+
+```bash
+bash Scripts/lint-swift-format.sh
+```
+
+To check only currently staged `.swift` files:
+
+```bash
+bash Scripts/lint-swift-format.sh --staged
+```
+
+To auto-format hand-written files locally using `.swift-format`:
+
+```bash
+swift format format --in-place --configuration .swift-format Package.swift Sources Tests/AdaptiveGlyphKitTests Scripts
+```
+
+### Optional pre-commit hook
+
+An optional `.githooks/pre-commit` script is provided to run `Scripts/lint-swift-format.sh --staged` before each commit. Do not overwrite an existing `core.hooksPath` or replace an active hooks directory, as that would silently drop existing repository or machine-wide hooks.
+
+Instead, chain it from your existing `pre-commit` hook (for example `.git/hooks/pre-commit` or the `pre-commit` script in your active `core.hooksPath` directory):
+
+```bash
+"$(git rev-parse --show-toplevel)/.githooks/pre-commit"
+```
+
+If you do not have an existing `pre-commit` hook in this repository and do not use a global `core.hooksPath`, you can create an executable `.git/hooks/pre-commit` containing:
+
+```bash
+#!/usr/bin/env bash
+set -euo pipefail
+"$(git rev-parse --show-toplevel)/.githooks/pre-commit"
+```
 
 ## License
 

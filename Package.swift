@@ -12,7 +12,7 @@ let package = Package(
     .watchOS(.v11),
   ],
   products: [
-    .library(name: "AdaptiveGlyphKit", targets: ["AdaptiveGlyphKit"]),
+    .library(name: "AdaptiveGlyphKit", targets: ["AdaptiveGlyphKit"])
   ],
   targets: [
     .target(name: "AdaptiveGlyphKit"),

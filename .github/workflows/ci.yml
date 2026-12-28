@@ -13,13 +13,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  format-lint:
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint Swift formatting and style
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d "$DEVELOPER_DIR"
+          bash Scripts/lint-swift-format.sh
+
   minimum-xcode:
     runs-on: macos-15
     timeout-minutes: 60
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify minimum Xcode 16.0
         shell: bash
         run: |
@@ -32,15 +50,7 @@ jobs:
             exit 1
           }
           /usr/bin/xcrun --find swift
-      - name: Test Debug and Release on macOS
-        shell: bash
-        run: |
-          swift test \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-          swift test -c release \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
+      - uses: ./.github/actions/test-macos
       - name: Build every supported platform in Release
         shell: bash
         run: bash Scripts/build-platform-sdks.sh
@@ -51,75 +61,22 @@ jobs:
     runs-on: macos-26
     timeout-minutes: 90
     steps:
-      - uses: actions/checkout@v4
-      - name: Select newest stable Xcode
-        shell: bash
-        run: |
-          newest=$(basename -a /Applications/Xcode_*.app \
-            | grep -E '^Xcode_[0-9]+([.][0-9]+)*[.]app$' \
-            | sort -V | tail -1)
-          test -n "$newest"
-          developer_dir="$(readlink -f "/Applications/$newest")/Contents/Developer"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version
-      - name: Test Debug and Release on macOS
-        shell: bash
-        run: |
-          swift test \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-          swift test -c release \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-      - name: Run the supported platform runtime matrix
-        shell: bash
-        run: |
-          result_dir="$(mktemp -d /tmp/adaptiveglyphkit-platform-results.XXXXXX)"
-          echo "PLATFORM_RESULT_DIR=$result_dir" >> "$GITHUB_ENV"
-          bash Scripts/test-platform-matrix.sh "$result_dir"
-      - name: Upload platform matrix evidence
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: platform-matrix-${{ github.job }}-${{ github.run_attempt }}
-          path: ${{ env.PLATFORM_RESULT_DIR }}/results
-          if-no-files-found: ignore
-          retention-days: 14
+          persist-credentials: false
+      - uses: ./.github/actions/select-newest-xcode
+      - uses: ./.github/actions/test-macos
+      - uses: ./.github/actions/run-platform-matrix
 
   watchos:
     runs-on: macos-15
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v4
-      - name: Select newest stable Xcode
-        shell: bash
-        run: |
-          newest=$(basename -a /Applications/Xcode_*.app \
-            | grep -E '^Xcode_[0-9]+([.][0-9]+)*[.]app$' \
-            | sort -V | tail -1)
-          test -n "$newest"
-          developer_dir="$(readlink -f "/Applications/$newest")/Contents/Developer"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version
-      - name: Run the complete suite on the newest available watchOS runtime
-        shell: bash
-        run: |
-          runtime=$(/usr/bin/xcrun simctl list runtimes available -j | jq -r '
-            [.runtimes[]
-              | select(.isAvailable == true)
-              | select(.identifier | contains("watchOS"))]
-            | sort_by(.version | split(".") | map(tonumber))
-            | (last // {})
-            | .identifier // empty')
-          test -n "$runtime"
-          udid="$(bash Scripts/select-platform-simulator.sh "$runtime" 'Apple Watch')"
-          test -n "$udid"
-          /usr/bin/xcodebuild test \
-            -scheme AdaptiveGlyphKit \
-            -configuration Debug \
-            -destination "platform=watchOS Simulator,id=$udid" \
-            SWIFT_STRICT_CONCURRENCY=complete \
-            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-newest-xcode
+      - uses: ./.github/actions/test-newest-watchos
       - name: Prove the watchOS compile-time API surface
         shell: bash
         run: bash Scripts/test-watchos-api-surface.sh
@@ -130,12 +87,7 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
-      - name: Verify fixture provenance
-        shell: bash
-        run: |
-          test -d "$DEVELOPER_DIR"
-          bash Scripts/verify-fixture-provenance.sh
-          swift test --filter FixtureProvenanceTests \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/verify-fixture-provenance

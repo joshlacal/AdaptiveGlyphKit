@@ -2,23 +2,11 @@
 
 set -euo pipefail
 
-: "${DEVELOPER_DIR:?run through the reviewed toolchain preflight}"
-test -d "$DEVELOPER_DIR"
-# Compare canonical paths: runner images expose the same Xcode under alias
-# symlinks (Xcode_26.3.app vs Xcode_26.3.0.app), and xcrun reports the
-# canonical one.
-CANONICAL_DEVELOPER_DIR="$(cd "$DEVELOPER_DIR" && pwd -P)"
-ACTIVE_SWIFT="$(/usr/bin/xcrun --find swift)"
-CANONICAL_ACTIVE_SWIFT="$(cd "$(dirname "$ACTIVE_SWIFT")" && pwd -P)/$(basename "$ACTIVE_SWIFT")"
-case "$CANONICAL_ACTIVE_SWIFT" in
-  "$CANONICAL_DEVELOPER_DIR"/*) ;;
-  *)
-    echo "active Swift is outside DEVELOPER_DIR: $ACTIVE_SWIFT" >&2
-    exit 1
-    ;;
-esac
-
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=Scripts/lib/toolchain.sh
+source "$ROOT/Scripts/lib/toolchain.sh"
+toolchain_require_active_swift
+
 cd "$ROOT"
 
 SCRATCH="$(mktemp -d "${RUNNER_TEMP:-/tmp}/adaptiveglyphkit-watch-api.XXXXXX")"
@@ -57,6 +45,11 @@ negative_targets=(
   "WatchUnavailableMakeGlyphData"
   "WatchUnavailableMakeGlyphCGImage"
   "WatchUnavailableAttributedStringFromImageData"
+  "WatchUnavailableAsyncMakeImageContentData"
+  "WatchUnavailableAsyncMakeImageContentCGImage"
+  "WatchUnavailableAsyncMakeGlyphData"
+  "WatchUnavailableAsyncMakeGlyphCGImage"
+  "WatchUnavailableAsyncAttributedStringFromImageData"
 )
 
 for target in "${negative_targets[@]}"; do

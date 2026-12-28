@@ -1,0 +1,13 @@
+name: Verify fixture provenance
+description: Runs the fixture provenance shell check and FixtureProvenanceTests with strict Swift settings.
+runs:
+  using: composite
+  steps:
+    - name: Verify fixture provenance
+      shell: bash
+      run: |
+        test -d "$DEVELOPER_DIR"
+        bash Scripts/verify-fixture-provenance.sh
+        swift test --filter FixtureProvenanceTests \
+          -Xswiftc -strict-concurrency=complete \
+          -Xswiftc -warnings-as-errors

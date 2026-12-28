@@ -35,33 +35,7 @@
         content: text.font(.system(size: 40)).frame(width: 128, height: 64))
       renderer.scale = 2
       guard let image = renderer.cgImage else { return (-1, -1) }
-      let width = image.width
-      let height = image.height
-      let bytesPerRow = width * 4
-      var pixels = [UInt8](repeating: 0, count: bytesPerRow * height)
-      let context = CGContext(
-        data: &pixels,
-        width: width,
-        height: height,
-        bitsPerComponent: 8,
-        bytesPerRow: bytesPerRow,
-        space: CGColorSpaceCreateDeviceRGB(),
-        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
-      context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-
-      var blue = 0
-      var alpha = 0
-      for offset in stride(from: 0, to: pixels.count, by: 4) {
-        let red = Int(pixels[offset])
-        let green = Int(pixels[offset + 1])
-        let blueChannel = Int(pixels[offset + 2])
-        let alphaChannel = Int(pixels[offset + 3])
-        if alphaChannel > 40 { alpha += 1 }
-        if alphaChannel > 40, blueChannel > red + 40, blueChannel > green + 20 {
-          blue += 1
-        }
-      }
-      return (blue, alpha)
+      return TestImageSupport.blueAndAlphaCoverage(in: image)
     }
   }
 #endif

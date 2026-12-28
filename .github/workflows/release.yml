@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   validate-tag:
-    runs-on: macos-15
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Require a bare semantic-version tag
@@ -29,7 +29,9 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Verify exact minimum Xcode 16.0 (16A242d)
         shell: bash
         run: |
@@ -40,15 +42,7 @@ jobs:
           test "$actual_build" = "16A242d"
           /usr/bin/xcodebuild -version
           /usr/bin/xcrun --find swift
-      - name: Test Debug and Release on macOS
-        shell: bash
-        run: |
-          swift test \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-          swift test -c release \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
+      - uses: ./.github/actions/test-macos
       - name: Build every supported platform in Release
         shell: bash
         run: bash Scripts/build-platform-sdks.sh
@@ -71,66 +65,20 @@ jobs:
         run: bash Scripts/test-watchos-api-surface.sh
 
   newest-stable:
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 120
     needs: [validate-tag]
     steps:
-      - uses: actions/checkout@v4
-      - name: Select newest stable Xcode
-        shell: bash
-        run: |
-          newest=$(basename -a /Applications/Xcode_*.app \
-            | grep -E '^Xcode_[0-9]+([.][0-9]+)*[.]app$' \
-            | sort -V | tail -1)
-          test -n "$newest"
-          developer_dir="$(readlink -f "/Applications/$newest")/Contents/Developer"
-          echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$developer_dir" /usr/bin/xcodebuild -version
-      - name: Test Debug and Release on macOS
-        shell: bash
-        run: |
-          swift test \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-          swift test -c release \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
-      - name: Run the supported platform runtime matrix
-        shell: bash
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/select-newest-xcode
+      - uses: ./.github/actions/test-macos
+      - uses: ./.github/actions/run-platform-matrix
         env:
           RELEASE_EVIDENCE_LABEL: hosted-newest-stable
           RELEASE_EVIDENCE_CLASS: stable-release
-        run: |
-          result_dir="$(mktemp -d /tmp/adaptiveglyphkit-platform-results.XXXXXX)"
-          echo "PLATFORM_RESULT_DIR=$result_dir" >> "$GITHUB_ENV"
-          bash Scripts/test-platform-matrix.sh "$result_dir"
-      - name: Upload platform matrix evidence
-        if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: platform-matrix-${{ github.job }}-${{ github.run_attempt }}
-          path: ${{ env.PLATFORM_RESULT_DIR }}/results
-          if-no-files-found: ignore
-          retention-days: 14
-      - name: Run the complete suite on the newest available watchOS runtime
-        shell: bash
-        run: |
-          runtime=$(/usr/bin/xcrun simctl list runtimes available -j | jq -r '
-            [.runtimes[]
-              | select(.isAvailable == true)
-              | select(.identifier | contains("watchOS"))]
-            | sort_by(.version | split(".") | map(tonumber))
-            | (last // {})
-            | .identifier // empty')
-          test -n "$runtime"
-          udid="$(bash Scripts/select-platform-simulator.sh "$runtime" 'Apple Watch')"
-          test -n "$udid"
-          /usr/bin/xcodebuild test \
-            -scheme AdaptiveGlyphKit \
-            -configuration Debug \
-            -destination "platform=watchOS Simulator,id=$udid" \
-            SWIFT_STRICT_CONCURRENCY=complete \
-            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES
+      - uses: ./.github/actions/test-newest-watchos
 
   fixture-provenance:
     runs-on: macos-15
@@ -139,15 +87,10 @@ jobs:
     env:
       DEVELOPER_DIR: /Applications/Xcode_16.app/Contents/Developer
     steps:
-      - uses: actions/checkout@v4
-      - name: Verify fixture provenance
-        shell: bash
-        run: |
-          test -d "$DEVELOPER_DIR"
-          bash Scripts/verify-fixture-provenance.sh
-          swift test --filter FixtureProvenanceTests \
-            -Xswiftc -strict-concurrency=complete \
-            -Xswiftc -warnings-as-errors
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/verify-fixture-provenance
 
   tagged-clean-consumer:
     runs-on: macos-15
@@ -159,7 +102,9 @@ jobs:
       ADAPTIVE_GLYPHKIT_URL: https://github.com/${{ github.repository }}.git
       ADAPTIVE_GLYPHKIT_VERSION: ${{ github.ref_name }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Resolve and build from the public immutable tag
         shell: bash
         run: |
@@ -168,3 +113,66 @@ jobs:
           export SWIFT_BIN
           "$SWIFT_BIN" package describe
           bash Scripts/test-clean-consumer.sh
+
+  preview-release-notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [validate-tag]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate and preview release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f CHANGELOG.md ]; then
+            echo "CHANGELOG.md not found." >&2
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            section="$GITHUB_REF_NAME"
+          else
+            section="Unreleased"
+          fi
+
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          awk -v section="$section" '
+            BEGIN { found = 0; started = 0; blanks = "" }
+            /^## / {
+              if (found) exit
+              header = substr($0, 4)
+              if (header == section || index(header, section " ") == 1) { found = 1; next }
+            }
+            found {
+              if ($0 ~ /^[[:space:]]*$/) {
+                if (started) blanks = blanks "\n"
+              } else {
+                if (started && blanks != "") { printf "%s", blanks; blanks = "" }
+                started = 1
+                print
+              }
+            }
+          ' CHANGELOG.md > "$notes_file"
+
+          {
+            echo "## Release notes preview (\`$section\`)"
+            echo
+            if [[ "$GITHUB_REF" == refs/tags/* ]] && gh release view "$section" >/dev/null 2>&1; then
+              echo "An existing GitHub Release already exists for \`$section\`; existing release notes are preserved."
+              echo
+            fi
+            if [ -s "$notes_file" ]; then
+              cat "$notes_file"
+            else
+              echo "No \`## $section\` entries found in \`CHANGELOG.md\`."
+            fi
+          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]] && [ ! -s "$notes_file" ]; then
+            echo "error: CHANGELOG.md has no entries under ## $section" >&2
+            exit 1
+          fi

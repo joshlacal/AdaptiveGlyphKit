@@ -1,0 +1,19 @@
+name: Run supported platform runtime matrix
+description: Runs Scripts/test-platform-matrix.sh and uploads failure evidence on error.
+runs:
+  using: composite
+  steps:
+    - name: Run the supported platform runtime matrix
+      shell: bash
+      run: |
+        result_dir="$(mktemp -d /tmp/adaptiveglyphkit-platform-results.XXXXXX)"
+        echo "PLATFORM_RESULT_DIR=$result_dir" >> "$GITHUB_ENV"
+        bash Scripts/test-platform-matrix.sh "$result_dir"
+    - name: Upload platform matrix evidence
+      if: ${{ failure() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: platform-matrix-${{ github.job }}-${{ github.run_attempt }}
+        path: ${{ env.PLATFORM_RESULT_DIR }}/results
+        if-no-files-found: ignore
+        retention-days: 14
