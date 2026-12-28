@@ -100,5 +100,102 @@ struct AdaptiveImageGlyphForgeTests {
       #expect(!data.isEmpty)
     }
   }
+
+  @Test("resizedImage preserves Display P3 color space and falls back to sRGB for non-RGB inputs")
+  func resizedImageColorSpacePolicy() throws {
+    let displayP3 = try #require(CGColorSpace(name: CGColorSpace.displayP3))
+    let p3Context = try #require(CGContext(
+      data: nil,
+      width: 128,
+      height: 128,
+      bitsPerComponent: 8,
+      bytesPerRow: 128 * 4,
+      space: displayP3,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    let p3Red = try #require(CGColor(colorSpace: displayP3, components: [1, 0, 0, 1]))
+    p3Context.setFillColor(p3Red)
+    p3Context.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+    let p3Image = try #require(p3Context.makeImage())
+
+    let resizedP3 = try #require(
+      AdaptiveImageGlyphForge.resizedImage(p3Image, maximumPixelDimension: 64))
+    #expect(resizedP3.width == 64)
+    #expect(resizedP3.height == 64)
+    #expect(resizedP3.colorSpace?.name as String? == CGColorSpace.displayP3 as String)
+
+    let gray = CGColorSpaceCreateDeviceGray()
+    let grayContext = try #require(CGContext(
+      data: nil,
+      width: 128,
+      height: 128,
+      bitsPerComponent: 8,
+      bytesPerRow: 128,
+      space: gray,
+      bitmapInfo: CGImageAlphaInfo.none.rawValue))
+    grayContext.setFillColor(gray: 0.5, alpha: 1)
+    grayContext.fill(CGRect(x: 0, y: 0, width: 128, height: 128))
+    let grayImage = try #require(grayContext.makeImage())
+
+    let resizedGray = try #require(
+      AdaptiveImageGlyphForge.resizedImage(grayImage, maximumPixelDimension: 64))
+    #expect(resizedGray.width == 64)
+    #expect(resizedGray.height == 64)
+    #expect(resizedGray.colorSpace?.name as String? == CGColorSpace.sRGB as String)
+  }
+
+  @Test("rejects empty and whitespace-only content identifiers")
+  func rejectsBlankContentIdentifiers() {
+    let png = TestImageSupport.blueCirclePNG()
+    let cgImage = EncodingTestFixtures.solidImage(width: 64, height: 64)
+
+    for blank in ["", " ", "\t\n  "] {
+      #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+        try AdaptiveImageGlyphForge.makeImageContent(
+          imageData: png, contentIdentifier: blank)
+      }
+      #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+        try AdaptiveImageGlyphForge.makeImageContent(
+          cgImage: cgImage, contentIdentifier: blank)
+      }
+      #expect(
+        AdaptiveImageGlyphForge.makeGlyph(
+          imageData: png, contentIdentifier: blank) == nil)
+      #expect(
+        AdaptiveImageGlyphForge.makeGlyph(
+          cgImage: cgImage, contentIdentifier: blank) == nil)
+    }
+
+    #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+      try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: Data([0x00, 0x01, 0x02, 0x03]), contentIdentifier: "   ")
+    }
+  }
+
+  @Test("trims metadata and omits TIFF ImageDescription when accessibilityDescription is blank", .requiresHEICEncoder)
+  func trimsMetadataAndOmitsBlankAccessibilityDescription() throws {
+    for blank in ["", "   ", "\t\n "] {
+      let content = try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: TestImageSupport.blueCirclePNG(),
+        contentIdentifier: "  trimmed-id  ",
+        accessibilityDescription: blank)
+      let source = try #require(CGImageSourceCreateWithData(content as CFData, nil))
+      let properties = try #require(
+        CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+      let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+      #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == "trimmed-id")
+      #expect(tiff[kCGImagePropertyTIFFImageDescription] == nil)
+    }
+
+    let contentWithDescription = try AdaptiveImageGlyphForge.makeImageContent(
+      imageData: TestImageSupport.blueCirclePNG(),
+      contentIdentifier: "  trimmed-id-2  ",
+      accessibilityDescription: "  trimmed description  ")
+    let source = try #require(CGImageSourceCreateWithData(contentWithDescription as CFData, nil))
+    let properties = try #require(
+      CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+    #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == "trimmed-id-2")
+    #expect(tiff[kCGImagePropertyTIFFImageDescription] as? String == "trimmed description")
+  }
 }
 #endif

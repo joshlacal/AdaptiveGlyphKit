@@ -113,3 +113,66 @@ jobs:
           export SWIFT_BIN
           "$SWIFT_BIN" package describe
           bash Scripts/test-clean-consumer.sh
+
+  preview-release-notes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    needs: [validate-tag]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Validate and preview release notes
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [ ! -f CHANGELOG.md ]; then
+            echo "CHANGELOG.md not found." >&2
+            exit 1
+          fi
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            section="$GITHUB_REF_NAME"
+          else
+            section="Unreleased"
+          fi
+
+          notes_file="$RUNNER_TEMP/release-notes.md"
+          awk -v section="$section" '
+            BEGIN { found = 0; started = 0; blanks = "" }
+            /^## / {
+              if (found) exit
+              header = substr($0, 4)
+              if (header == section || index(header, section " ") == 1) { found = 1; next }
+            }
+            found {
+              if ($0 ~ /^[[:space:]]*$/) {
+                if (started) blanks = blanks "\n"
+              } else {
+                if (started && blanks != "") { printf "%s", blanks; blanks = "" }
+                started = 1
+                print
+              }
+            }
+          ' CHANGELOG.md > "$notes_file"
+
+          {
+            echo "## Release notes preview (\`$section\`)"
+            echo
+            if [[ "$GITHUB_REF" == refs/tags/* ]] && gh release view "$section" >/dev/null 2>&1; then
+              echo "An existing GitHub Release already exists for \`$section\`; existing release notes are preserved."
+              echo
+            fi
+            if [ -s "$notes_file" ]; then
+              cat "$notes_file"
+            else
+              echo "No \`## $section\` entries found in \`CHANGELOG.md\`."
+            fi
+          } | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+
+          if [[ "$GITHUB_REF" == refs/tags/* ]] && [ ! -s "$notes_file" ]; then
+            echo "error: CHANGELOG.md has no entries under ## $section" >&2
+            exit 1
+          fi
