@@ -26,6 +26,22 @@ enum EncodingTestFixtures {
     return context.makeImage()!
   }
 
+  static func opaqueSolidImage(width: Int, height: Int) -> CGImage {
+    let bitmapInfo =
+      CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.noneSkipFirst.rawValue
+    let context = CGContext(
+      data: nil,
+      width: width,
+      height: height,
+      bitsPerComponent: 8,
+      bytesPerRow: 0,
+      space: CGColorSpace(name: CGColorSpace.sRGB)!,
+      bitmapInfo: bitmapInfo)!
+    context.setFillColor(CGColor(red: 0.1, green: 0.4, blue: 0.95, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+    return context.makeImage()!
+  }
+
   static func deterministicNoiseImage(size: Int, seed: UInt64) -> CGImage {
     precondition(size > 0)
     var state = seed == 0 ? 0x9E37_79B9_7F4A_7C15 : seed
