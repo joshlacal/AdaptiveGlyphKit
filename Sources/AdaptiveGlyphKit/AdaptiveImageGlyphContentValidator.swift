@@ -12,27 +12,43 @@ enum AdaptiveImageGlyphContentValidator {
   static let maximumRepresentationPixelDimension = 1_024
   static let maximumCumulativePixelCount = 1_048_576
 
+  struct ValidationResult: Sendable {
+    let isValid: Bool
+    let contentIdentifier: String?
+    let accessibilityDescription: String?
+  }
+
   static func accepts(_ imageContent: Data) -> Bool {
-    guard !imageContent.isEmpty else { return false }
+    validate(imageContent).isValid
+  }
+
+  static func validate(_ imageContent: Data) -> ValidationResult {
+    let invalid = ValidationResult(
+      isValid: false,
+      contentIdentifier: nil,
+      accessibilityDescription: nil)
+    guard !imageContent.isEmpty else { return invalid }
     guard imageContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount else {
-      return false
+      return invalid
     }
 
     let options = [kCGImageSourceShouldCache: false] as CFDictionary
     guard let source = CGImageSourceCreateWithData(imageContent as CFData, options) else {
-      return false
+      return invalid
     }
     guard
       let sourceType = CGImageSourceGetType(source),
       sourceType as String == NSAdaptiveImageGlyph.contentType.identifier
     else {
-      return false
+      return invalid
     }
 
     let count = CGImageSourceGetCount(source)
-    guard (1 ... maximumRepresentationCount).contains(count) else { return false }
+    guard (1 ... maximumRepresentationCount).contains(count) else { return invalid }
 
     var totalPixels = 0
+    var contentIdentifier: String?
+    var accessibilityDescription: String?
     for index in 0 ..< count {
       guard
         let properties = CGImageSourceCopyPropertiesAtIndex(
@@ -42,11 +58,26 @@ enum AdaptiveImageGlyphContentValidator {
           width: dimensions.width, height: dimensions.height, to: totalPixels),
         nextTotal <= maximumCumulativePixelCount
       else {
-        return false
+        return invalid
+      }
+      if index == 0,
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
+      {
+        if let documentName = tiff[kCGImagePropertyTIFFDocumentName] as? String {
+          let trimmedIdentifier = documentName.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmedIdentifier.isEmpty {
+            contentIdentifier = trimmedIdentifier
+          }
+        }
+        accessibilityDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
+          tiff[kCGImagePropertyTIFFImageDescription] as? String)
       }
       totalPixels = nextTotal
     }
-    return true
+    return ValidationResult(
+      isValid: true,
+      contentIdentifier: contentIdentifier,
+      accessibilityDescription: accessibilityDescription)
   }
 
   static func integralPixelDimension(
