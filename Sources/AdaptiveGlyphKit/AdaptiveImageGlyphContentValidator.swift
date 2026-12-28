@@ -15,6 +15,7 @@ enum AdaptiveImageGlyphContentValidator {
   struct ValidationResult: Sendable {
     let isValid: Bool
     let contentIdentifier: String?
+    let accessibilityDescription: String?
   }
 
   static func accepts(_ imageContent: Data) -> Bool {
@@ -22,7 +23,10 @@ enum AdaptiveImageGlyphContentValidator {
   }
 
   static func validate(_ imageContent: Data) -> ValidationResult {
-    let invalid = ValidationResult(isValid: false, contentIdentifier: nil)
+    let invalid = ValidationResult(
+      isValid: false,
+      contentIdentifier: nil,
+      accessibilityDescription: nil)
     guard !imageContent.isEmpty else { return invalid }
     guard imageContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount else {
       return invalid
@@ -44,6 +48,7 @@ enum AdaptiveImageGlyphContentValidator {
 
     var totalPixels = 0
     var contentIdentifier: String?
+    var accessibilityDescription: String?
     for index in 0 ..< count {
       guard
         let properties = CGImageSourceCopyPropertiesAtIndex(
@@ -56,15 +61,23 @@ enum AdaptiveImageGlyphContentValidator {
         return invalid
       }
       if index == 0,
-        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any],
-        let documentName = tiff[kCGImagePropertyTIFFDocumentName] as? String,
-        !documentName.isEmpty
+        let tiff = properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any]
       {
-        contentIdentifier = documentName
+        if let documentName = tiff[kCGImagePropertyTIFFDocumentName] as? String {
+          let trimmedIdentifier = documentName.trimmingCharacters(in: .whitespacesAndNewlines)
+          if !trimmedIdentifier.isEmpty {
+            contentIdentifier = trimmedIdentifier
+          }
+        }
+        accessibilityDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
+          tiff[kCGImagePropertyTIFFImageDescription] as? String)
       }
       totalPixels = nextTotal
     }
-    return ValidationResult(isValid: true, contentIdentifier: contentIdentifier)
+    return ValidationResult(
+      isValid: true,
+      contentIdentifier: contentIdentifier,
+      accessibilityDescription: accessibilityDescription)
   }
 
   static func integralPixelDimension(_ value: Any?) -> Int? {

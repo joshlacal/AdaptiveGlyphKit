@@ -188,7 +188,7 @@ struct AdaptiveGlyphCacheTests {
     #expect(await cache.imageContent(for: keyB) == nil)
   }
 
-  @Test("key differentiates by normalized maximumDimension")
+  @Test("key differentiates by normalized maximumDimension and accessibilityDescription")
   func keyNormalization() {
     let key512 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 512)
     let key256 = AdaptiveGlyphCache.Key(contentIdentifier: "cat", maximumDimension: 256)
@@ -201,6 +201,35 @@ struct AdaptiveGlyphCacheTests {
     #expect(key512 != keyPreForged)
     #expect(keyClampedA == keyClampedB)
     #expect(keyClampedA == keyInfinity)
+
+    let keyDescA = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      accessibilityDescription: "blue cat")
+    let keyDescAPadded = AdaptiveGlyphCache.Key(
+      contentIdentifier: "  cat  ",
+      maximumDimension: 128,
+      accessibilityDescription: "  blue cat \n")
+    let keyDescB = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      accessibilityDescription: "orange cat")
+    let keyNoDesc = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      accessibilityDescription: nil)
+    let keyBlankDesc = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      accessibilityDescription: "   \t\n ")
+
+    #expect(keyDescA == keyDescAPadded)
+    #expect(keyDescA != keyDescB)
+    #expect(keyDescA != keyNoDesc)
+    #expect(keyNoDesc == keyBlankDesc)
+    #expect(keyDescAPadded.contentIdentifier == "cat")
+    #expect(keyDescAPadded.accessibilityDescription == "blue cat")
+    #expect(keyBlankDesc.accessibilityDescription == nil)
   }
 
   @Test("coalesces concurrent requests for the same key into a single produce call")
@@ -331,5 +360,47 @@ struct AdaptiveGlyphCacheTests {
     #expect(result == payload)
     #expect(await cache.count == 0)
     #expect(await cache.imageContent(for: key) == nil)
+  }
+
+  @Test("concurrent in-flight requests with different accessibility descriptions do not coalesce")
+  func concurrentInFlightDifferentAccessibilityDescriptionsDoNotCoalesce() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache()
+    let keyAlpha = AdaptiveGlyphCache.Key(
+      contentIdentifier: "shared-id",
+      maximumDimension: 128,
+      accessibilityDescription: "alpha")
+    let keyBeta = AdaptiveGlyphCache.Key(
+      contentIdentifier: "shared-id",
+      maximumDimension: 128,
+      accessibilityDescription: "beta")
+    let gateAlpha = TestGate()
+    let gateBeta = TestGate()
+
+    let alphaTask = Task {
+      try await cache.imageContent(for: keyAlpha) {
+        try await gateAlpha.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    await gateAlpha.waitUntilEntered()
+
+    // While keyAlpha is blocked in-flight, keyBeta must run independently
+    // and finish without waiting for gateAlpha.
+    let betaResult = try await cache.imageContent(for: keyBeta) {
+      await gateBeta.release()
+      try await gateBeta.enterAndWaitForRelease()
+      return payload
+    }
+    #expect(betaResult == payload)
+    #expect(await gateBeta.enteredCount == 1)
+    #expect(await cache.imageContent(for: keyBeta) == payload)
+    #expect(await cache.imageContent(for: keyAlpha) == nil)
+
+    await gateAlpha.release()
+    let alphaResult = try await alphaTask.value
+    #expect(alphaResult == payload)
+    #expect(await gateAlpha.enteredCount == 1)
+    #expect(await cache.count == 2)
   }
 }

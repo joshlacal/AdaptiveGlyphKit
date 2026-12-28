@@ -4,8 +4,9 @@ import Foundation
 /// An actor-backed, bounded in-memory cache of validated adaptive-image-glyph
 /// `imageContent` bytes with in-flight request deduplication.
 ///
-/// Entries are keyed by ``Key`` (the glyph's `contentIdentifier` and optional
-/// normalized maximum pixel dimension) and evicted in least-recently-used order
+/// Entries are keyed by ``Key`` (the glyph's normalized `contentIdentifier`,
+/// optional normalized maximum pixel dimension, and optional normalized
+/// accessibility description) and evicted in least-recently-used order
 /// whenever either ``countLimit`` or ``totalByteLimit`` would be exceeded.
 ///
 /// Concurrent requests for the same key share a single in-flight producer task.
@@ -19,26 +20,43 @@ public actor AdaptiveGlyphCache {
 
   /// Cache key identifying a glyph's encoded `imageContent` bytes.
   public struct Key: Hashable, Sendable {
-    /// Stable identifier for the glyph artwork.
+    /// Normalized stable identifier for the glyph artwork.
     public let contentIdentifier: String
 
     /// Normalized longer-edge pixel cap for forged source images, or `nil` for
     /// pre-forged `imageContent` entries.
     public let maximumPixelDimension: Int?
 
-    /// Creates a cache key from a content identifier and an optional normalized
-    /// pixel dimension.
-    public init(contentIdentifier: String, maximumPixelDimension: Int? = nil) {
-      self.contentIdentifier = contentIdentifier
+    /// Normalized accessibility description embedded in the glyph's TIFF
+    /// `ImageDescription`, or `nil` when unlabeled.
+    public let accessibilityDescription: String?
+
+    /// Creates a cache key from a content identifier, an optional normalized
+    /// pixel dimension, and an optional accessibility description.
+    public init(
+      contentIdentifier: String,
+      maximumPixelDimension: Int? = nil,
+      accessibilityDescription: String? = nil
+    ) {
+      self.contentIdentifier = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
       self.maximumPixelDimension = maximumPixelDimension
+      self.accessibilityDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
+        accessibilityDescription)
     }
 
-    /// Creates a cache key from a content identifier and a caller-supplied
-    /// `maximumDimension`, normalized using the package's forge clamping policy.
-    public init(contentIdentifier: String, maximumDimension: CGFloat) {
-      self.contentIdentifier = contentIdentifier
+    /// Creates a cache key from a content identifier, a caller-supplied
+    /// `maximumDimension` normalized using the package's forge clamping policy,
+    /// and an optional accessibility description.
+    public init(
+      contentIdentifier: String,
+      maximumDimension: CGFloat,
+      accessibilityDescription: String? = nil
+    ) {
+      self.contentIdentifier = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
       self.maximumPixelDimension = AdaptiveImageGlyphForge.normalizedPixelDimension(
         maximumDimension)
+      self.accessibilityDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
+        accessibilityDescription)
     }
   }
 
@@ -105,15 +123,22 @@ public actor AdaptiveGlyphCache {
     return node.data
   }
 
-  /// Convenience lookup by `contentIdentifier` and optional `maximumDimension`.
+  /// Convenience lookup by `contentIdentifier`, optional `maximumDimension`,
+  /// and optional `accessibilityDescription`.
   public func imageContent(
     for contentIdentifier: String,
-    maximumDimension: CGFloat? = nil
+    maximumDimension: CGFloat? = nil,
+    accessibilityDescription: String? = nil
   ) -> Data? {
     let key: Key = if let maximumDimension {
-      Key(contentIdentifier: contentIdentifier, maximumDimension: maximumDimension)
+      Key(
+        contentIdentifier: contentIdentifier,
+        maximumDimension: maximumDimension,
+        accessibilityDescription: accessibilityDescription)
     } else {
-      Key(contentIdentifier: contentIdentifier)
+      Key(
+        contentIdentifier: contentIdentifier,
+        accessibilityDescription: accessibilityDescription)
     }
     return imageContent(for: key)
   }

@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import Synchronization
 import Testing
 @testable import AdaptiveGlyphKit
@@ -83,7 +84,10 @@ struct AsyncGlyphForgeTests {
     #expect(snapshot.ranOnMainThread[.beforeValidation] == false)
     #expect(snapshot.ranOnMainThread[.beforeSystemGlyph] == false)
 
-    #expect(await cache.imageContent(for: GlyphFixture.identifier) == fixture)
+    #expect(
+      await cache.imageContent(
+        for: GlyphFixture.identifier,
+        accessibilityDescription: GlyphFixture.accessibilityDescription) == fixture)
   }
 
   @Test("async pre-forged AttributedString runs off @MainActor and falls back on cancellation")
@@ -96,7 +100,10 @@ struct AsyncGlyphForgeTests {
       fallback: ":blue-circle:",
       cache: cache)
     #expect(String(rendered.characters) == "\u{FFFC}")
-    #expect(await cache.imageContent(for: GlyphFixture.identifier) == fixture)
+    #expect(
+      await cache.imageContent(
+        for: GlyphFixture.identifier,
+        accessibilityDescription: GlyphFixture.accessibilityDescription) == fixture)
 
     let cancelledTask = Task {
       while !Task.isCancelled {
@@ -155,7 +162,11 @@ struct AsyncGlyphForgeTests {
 
     let unwrapped = try #require(glyph)
     #expect(unwrapped.contentIdentifier == "async-off-main-cgimage")
-    #expect(await cache.imageContent(for: "async-off-main-cgimage", maximumDimension: 64) != nil)
+    #expect(
+      await cache.imageContent(
+        for: "async-off-main-cgimage",
+        maximumDimension: 64,
+        accessibilityDescription: "solid") != nil)
     #expect(recorder.snapshot().ranOnMainThread[.beforeSystemGlyph] == false)
   }
 
@@ -176,7 +187,8 @@ struct AsyncGlyphForgeTests {
     let cachedBytes = try #require(
       await cache.imageContent(
         for: id,
-        maximumDimension: AdaptiveImageGlyphForge.defaultMaximumDimension))
+        maximumDimension: AdaptiveImageGlyphForge.defaultMaximumDimension,
+        accessibilityDescription: "cat"))
     #expect(!cachedBytes.isEmpty)
 
     // Subsequent call hits the cache and skips HEIC encoding.
@@ -286,7 +298,243 @@ struct AsyncGlyphForgeTests {
     for data in results {
       #expect(data == first)
     }
-    #expect(await cache.imageContent(for: id, maximumDimension: 128) == first)
+    #expect(
+      await cache.imageContent(
+        for: id,
+        maximumDimension: 128,
+        accessibilityDescription: "shared") == first)
+  }
+
+  private static func decodedTIFFMetadata(
+    from imageContent: Data
+  ) throws -> (documentName: String?, imageDescription: String?) {
+    let source = try #require(CGImageSourceCreateWithData(imageContent as CFData, nil))
+    let properties = try #require(
+      CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+    let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+    return (
+      documentName: tiff[kCGImagePropertyTIFFDocumentName] as? String,
+      imageDescription: tiff[kCGImagePropertyTIFFImageDescription] as? String)
+  }
+
+  @Test("sequential async forge requests with different accessibility descriptions do not share cached TIFF ImageDescription", .requiresHEICEncoder)
+  func sequentialDifferentAccessibilityDescriptionsDoNotCollide() async throws {
+    let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+    let cgImage = EncodingTestFixtures.solidImage(width: 128, height: 128)
+    let cache = AdaptiveGlyphCache()
+    let id = "seq-accessibility-id"
+
+    let firstData = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: png,
+      contentIdentifier: id,
+      accessibilityDescription: "first description",
+      maximumDimension: 128,
+      cache: cache)
+    let secondData = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: png,
+      contentIdentifier: id,
+      accessibilityDescription: "second description",
+      maximumDimension: 128,
+      cache: cache)
+    let unlabeledData = try await AdaptiveImageGlyphForge.makeImageContent(
+      imageData: png,
+      contentIdentifier: id,
+      accessibilityDescription: nil,
+      maximumDimension: 128,
+      cache: cache)
+
+    let firstTIFF = try Self.decodedTIFFMetadata(from: firstData)
+    #expect(firstTIFF.documentName == id)
+    #expect(firstTIFF.imageDescription == "first description")
+    #expect(
+      try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: firstData)).contentDescription
+        == "first description")
+
+    let secondTIFF = try Self.decodedTIFFMetadata(from: secondData)
+    #expect(secondTIFF.documentName == id)
+    #expect(secondTIFF.imageDescription == "second description")
+    #expect(
+      try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: secondData)).contentDescription
+        == "second description")
+
+    let unlabeledTIFF = try Self.decodedTIFFMetadata(from: unlabeledData)
+    #expect(unlabeledTIFF.documentName == id)
+    #expect(unlabeledTIFF.imageDescription == nil)
+
+    // Equivalent normalized metadata (padded identifier/description and blank description)
+    // must hit the existing cache entries without re-encoding.
+    let encodeCounter = EncodeCounter()
+    let paddedFirstData = try await AdaptiveImageGlyphForge.$onStage.withValue({ stage in
+      if stage == .beforeEncode {
+        encodeCounter.increment()
+      }
+    }) {
+      try await AdaptiveImageGlyphForge.makeImageContent(
+        imageData: png,
+        contentIdentifier: "  \(id)  ",
+        accessibilityDescription: "  first description \n",
+        maximumDimension: 128,
+        cache: cache)
+    }
+    let blankDescriptionData = try await AdaptiveImageGlyphForge.$onStage.withValue({ stage in
+      if stage == .beforeEncode {
+        encodeCounter.increment()
+      }
+    }) {
+      try await AdaptiveImageGlyphForge.makeImageContent(
+        imageData: png,
+        contentIdentifier: id,
+        accessibilityDescription: "   \t\n ",
+        maximumDimension: 128,
+        cache: cache)
+    }
+    #expect(encodeCounter.value() == 0)
+    #expect(paddedFirstData == firstData)
+    #expect(blankDescriptionData == unlabeledData)
+
+    // Also verify the CGImage async overload keeps distinct descriptions separate.
+    let cgCache = AdaptiveGlyphCache()
+    let cgFirst = try await AdaptiveImageGlyphForge.makeImageContent(
+      cgImage: cgImage,
+      contentIdentifier: id,
+      accessibilityDescription: "cg first",
+      maximumDimension: 64,
+      cache: cgCache)
+    let cgSecond = try await AdaptiveImageGlyphForge.makeImageContent(
+      cgImage: cgImage,
+      contentIdentifier: id,
+      accessibilityDescription: "cg second",
+      maximumDimension: 64,
+      cache: cgCache)
+    #expect(try Self.decodedTIFFMetadata(from: cgFirst).imageDescription == "cg first")
+    #expect(try Self.decodedTIFFMetadata(from: cgSecond).imageDescription == "cg second")
+  }
+
+  @Test("concurrent in-flight async forge requests with different accessibility descriptions keep distinct TIFF ImageDescription", .requiresHEICEncoder)
+  func concurrentDifferentAccessibilityDescriptionsDoNotCollide() async throws {
+    let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 128)
+    let cgImage = EncodingTestFixtures.solidImage(width: 128, height: 128)
+    let cache = AdaptiveGlyphCache()
+    let id = "concurrent-accessibility-id"
+    let cases: [(input: String?, expected: String?)] = [
+      ("alpha", "alpha"),
+      ("beta", "beta"),
+      ("gamma", "gamma"),
+      ("  alpha  ", "alpha"),
+      (nil, nil),
+      ("   \t\n ", nil),
+    ]
+
+    let dataResults = try await withThrowingTaskGroup(
+      of: (index: Int, data: Data).self
+    ) { group in
+      for (index, testCase) in cases.enumerated() {
+        group.addTask {
+          let data = try await AdaptiveImageGlyphForge.makeImageContent(
+            imageData: png,
+            contentIdentifier: id,
+            accessibilityDescription: testCase.input,
+            maximumDimension: 128,
+            cache: cache)
+          return (index: index, data: data)
+        }
+      }
+
+      var collected = [Int: Data]()
+      for try await result in group {
+        collected[result.index] = result.data
+      }
+      return collected
+    }
+
+    #expect(dataResults.count == cases.count)
+    for (index, testCase) in cases.enumerated() {
+      let data = try #require(dataResults[index])
+      let tiff = try Self.decodedTIFFMetadata(from: data)
+      #expect(tiff.documentName == id)
+      #expect(tiff.imageDescription == testCase.expected)
+      let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: data))
+      #expect(glyph.contentIdentifier == id)
+      if let expected = testCase.expected {
+        #expect(glyph.contentDescription == expected)
+      }
+    }
+
+    // Also verify concurrent CGImage makeGlyph calls with different descriptions.
+    let cgCache = AdaptiveGlyphCache()
+    let cgDescriptions = ["first cg", "second cg", "third cg"]
+    let cgGlyphDescriptions = try await withThrowingTaskGroup(
+      of: (index: Int, description: String).self
+    ) { group in
+      for (index, description) in cgDescriptions.enumerated() {
+        group.addTask {
+          let glyph = try #require(
+            await AdaptiveImageGlyphForge.makeGlyph(
+              cgImage: cgImage,
+              contentIdentifier: id,
+              accessibilityDescription: description,
+              maximumDimension: 64,
+              cache: cgCache))
+          return (index: index, description: glyph.contentDescription)
+        }
+      }
+
+      var collected = [Int: String]()
+      for try await result in group {
+        collected[result.index] = result.description
+      }
+      return collected
+    }
+
+    for (index, expected) in cgDescriptions.enumerated() {
+      #expect(cgGlyphDescriptions[index] == expected)
+    }
+  }
+
+  @Test("async forge rejects empty and whitespace-only content identifiers before caching or decoding")
+  func asyncRejectsBlankContentIdentifiers() async {
+    let png = AdaptiveImageGlyphForgeTests.samplePNG(size: 64)
+    let cgImage = EncodingTestFixtures.solidImage(width: 64, height: 64)
+    let cache = AdaptiveGlyphCache()
+
+    for blank in ["", " ", "\t\n  "] {
+      await #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+        _ = try await AdaptiveImageGlyphForge.makeImageContent(
+          imageData: png,
+          contentIdentifier: blank,
+          cache: cache)
+      }
+      await #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+        _ = try await AdaptiveImageGlyphForge.makeImageContent(
+          cgImage: cgImage,
+          contentIdentifier: blank,
+          cache: cache)
+      }
+      #expect(
+        await AdaptiveImageGlyphForge.makeGlyph(
+          imageData: png,
+          contentIdentifier: blank,
+          cache: cache) == nil)
+      #expect(
+        await AdaptiveImageGlyphForge.makeGlyph(
+          cgImage: cgImage,
+          contentIdentifier: blank,
+          cache: cache) == nil)
+      let fallback = await AttributedString.adaptiveImageGlyph(
+        from: png,
+        contentIdentifier: blank,
+        fallback: ":fallback:",
+        cache: cache)
+      #expect(String(fallback.characters) == ":fallback:")
+    }
+
+    await #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+      _ = try await AdaptiveImageGlyphForge.makeImageContent(
+        imageData: Data([0x00, 0x01, 0x02, 0x03]),
+        contentIdentifier: "   ",
+        cache: cache)
+    }
+    #expect(await cache.count == 0)
   }
   #endif
 }
