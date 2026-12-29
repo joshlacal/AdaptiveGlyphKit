@@ -1,7 +1,7 @@
 #if !os(watchOS)
+  import AdaptiveGlyphKit
   import Foundation
   import Testing
-  @testable import AdaptiveGlyphKit
 
   @Suite("Platform runtime smoke")
   struct PlatformRuntimeSmokeTests {

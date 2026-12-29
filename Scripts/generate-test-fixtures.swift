@@ -39,13 +39,14 @@ enum FixtureGenerationError: Error {
 
 func solidBlueCircle(size: Int) throws -> CGImage {
   guard
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
     let context = CGContext(
       data: nil,
       width: size,
       height: size,
       bitsPerComponent: 8,
       bytesPerRow: size * 4,
-      space: CGColorSpaceCreateDeviceRGB(),
+      space: colorSpace,
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
   else {
     throw FixtureGenerationError.cannotCreateImage(size: size)

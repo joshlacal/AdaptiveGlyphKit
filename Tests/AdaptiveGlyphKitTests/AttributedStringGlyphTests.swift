@@ -1,8 +1,6 @@
-import CoreGraphics
+import AdaptiveGlyphKit
 import SwiftUI
 import Testing
-
-@testable import AdaptiveGlyphKit
 
 @Suite("AttributedString+Glyph")
 @MainActor

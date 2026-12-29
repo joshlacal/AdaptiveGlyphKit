@@ -1,8 +1,7 @@
 #if os(watchOS)
-  import CoreGraphics
+  import AdaptiveGlyphKit
   import SwiftUI
   import Testing
-  @testable import AdaptiveGlyphKit
 
   @Suite("watchOS rendering")
   @MainActor

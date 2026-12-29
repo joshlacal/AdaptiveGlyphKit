@@ -1,16 +1,9 @@
-import CoreGraphics
 import Foundation
 import ImageIO
 import Synchronization
 import Testing
 
 @testable import AdaptiveGlyphKit
-
-#if canImport(UIKit)
-  import UIKit
-#elseif canImport(AppKit)
-  import AppKit
-#endif
 
 private func isExecutingOnMainThread() -> Bool {
   Thread.isMainThread

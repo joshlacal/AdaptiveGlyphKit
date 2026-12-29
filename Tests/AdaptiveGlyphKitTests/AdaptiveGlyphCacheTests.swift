@@ -1,8 +1,6 @@
-import CoreGraphics
+import AdaptiveGlyphKit
 import Foundation
 import Testing
-
-@testable import AdaptiveGlyphKit
 
 @Suite("AdaptiveGlyphCache")
 struct AdaptiveGlyphCacheTests {
