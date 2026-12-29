@@ -1,5 +1,14 @@
 // swift-tools-version: 6.0
+import Foundation
 import PackageDescription
+
+let warningsAsErrors: [SwiftSetting] =
+  ProcessInfo.processInfo.environment["SWIFT_WARNINGS_AS_ERRORS"] == "1"
+  ? [.unsafeFlags(["-warnings-as-errors"])]
+  : []
+
+let sharedSwiftSettings: [SwiftSetting] =
+  [.enableExperimentalFeature("StrictConcurrency")] + warningsAsErrors
 
 let package = Package(
   name: "AdaptiveGlyphKit",
@@ -15,11 +24,15 @@ let package = Package(
     .library(name: "AdaptiveGlyphKit", targets: ["AdaptiveGlyphKit"])
   ],
   targets: [
-    .target(name: "AdaptiveGlyphKit"),
+    .target(
+      name: "AdaptiveGlyphKit",
+      swiftSettings: sharedSwiftSettings
+    ),
     .testTarget(
       name: "AdaptiveGlyphKitTests",
       dependencies: ["AdaptiveGlyphKit"],
-      resources: [.process("Fixtures")]
+      resources: [.process("Fixtures")],
+      swiftSettings: sharedSwiftSettings
     ),
   ]
 )

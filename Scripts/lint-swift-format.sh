@@ -23,7 +23,7 @@ if [[ "$mode" == "staged" ]]; then
         continue
         ;;
     esac
-    if [[ -f "$file" ]]; then
+    if git cat-file -e ":$file" 2>/dev/null; then
       files+=("$file")
     fi
   done < <(git diff --cached --name-only --diff-filter=ACM -z -- '*.swift')
@@ -53,11 +53,24 @@ else
   exit 1
 fi
 
-if ! "${swift_format[@]}" lint --strict --configuration .swift-format "${files[@]}"; then
+failed_files=()
+if [[ "$mode" == "staged" ]]; then
+  for file in "${files[@]}"; do
+    if ! git show ":$file" | "${swift_format[@]}" lint --strict --configuration .swift-format --assume-filename "$file" -; then
+      failed_files+=("$file")
+    fi
+  done
+else
+  if ! "${swift_format[@]}" lint --strict --configuration .swift-format "${files[@]}"; then
+    failed_files=("${files[@]}")
+  fi
+fi
+
+if [[ "${#failed_files[@]}" -gt 0 ]]; then
   echo "" >&2
   echo "swift format lint failed. To auto-format these files, run:" >&2
   printf '  %s format --in-place --configuration .swift-format' "${swift_format[*]}" >&2
-  printf ' %q' "${files[@]}" >&2
+  printf ' %q' "${failed_files[@]}" >&2
   printf '\n' >&2
   exit 1
 fi
