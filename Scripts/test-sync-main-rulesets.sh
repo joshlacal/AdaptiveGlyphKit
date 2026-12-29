@@ -49,20 +49,23 @@ expected_checks = {
         "platform-matrix (macos)",
         "platform-matrix (ios)",
         "watchos",
-        "Build DocC site",
+        "docs-pages / Build DocC site",
     ],
     "BluemojiKit": [
         "Run Swift tests",
         "Build iOS simulator SDK in Release",
-        "Build DocC site",
+        "docs-pages / Build DocC site",
     ],
     "CatbirdBrand": [
         "Validate tokens and codegen parity",
         "Test and build SDKs",
-        "Build DocC site",
+        "docs-pages / Build DocC site",
     ],
     "PetrelBluemoji": [
-        "Build DocC site",
+        "Validate lexicons and codegen drift",
+        "Run Swift tests",
+        "Build iOS simulator SDK in Release",
+        "docs-pages / Build DocC site",
     ],
 }
 
@@ -200,8 +203,11 @@ try:
     for repo_name in expected_checks:
         assert f"=== joshlacal/{repo_name} (enforcement=evaluate) ===" in res.stdout, res.stdout
     assert '"Run Swift tests"' in res.stdout
+    assert '"Build iOS simulator SDK in Release"' in res.stdout
     assert '"Test and build SDKs"' in res.stdout
     assert '"Validate tokens and codegen parity"' in res.stdout
+    assert '"Validate lexicons and codegen drift"' in res.stdout
+    assert '"docs-pages / Build DocC site"' in res.stdout
 
     # Dry-run with --repo filter and --active override
     state.reset_requests()
@@ -326,7 +332,7 @@ try:
 
     # Remote drift detection in default read-only mode followed by targeted repair
     rules_by_type["required_status_checks"]["parameters"]["required_status_checks"] = [
-        {"context": "Build DocC site"}
+        {"context": "docs-pages / Build DocC site"}
     ]
     state.reset_requests()
     res = run_sync(["--active", "--repo", "BluemojiKit"])

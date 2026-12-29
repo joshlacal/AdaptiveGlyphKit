@@ -39,7 +39,7 @@
         "platform-matrix (macos)",
         "platform-matrix (ios)",
         "watchos",
-        "Build DocC site"
+        "docs-pages / Build DocC site"
       ]
     },
     {
@@ -47,7 +47,7 @@
       "required_status_checks": [
         "Run Swift tests",
         "Build iOS simulator SDK in Release",
-        "Build DocC site"
+        "docs-pages / Build DocC site"
       ]
     },
     {
@@ -55,13 +55,16 @@
       "required_status_checks": [
         "Validate tokens and codegen parity",
         "Test and build SDKs",
-        "Build DocC site"
+        "docs-pages / Build DocC site"
       ]
     },
     {
       "name": "PetrelBluemoji",
       "required_status_checks": [
-        "Build DocC site"
+        "Validate lexicons and codegen drift",
+        "Run Swift tests",
+        "Build iOS simulator SDK in Release",
+        "docs-pages / Build DocC site"
       ]
     }
   ]
