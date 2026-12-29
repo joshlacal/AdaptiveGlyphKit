@@ -748,19 +748,23 @@ public enum AdaptiveImageGlyphForge {
     key: AdaptiveGlyphCache.Key,
     cache: AdaptiveGlyphCache
   ) async -> AdaptiveGlyphCache.GlyphEntryHit? {
+    guard !Task.isCancelled else { return nil }
     if let cached = await cache.glyphEntry(for: key) {
       return cached
     }
     guard
-      let content = try? await cache.cachedOrProduce(for: key, validateResult: false) {
-        try encodeImageContent(
-          imageData: imageData,
-          contentIdentifier: normalizedIdentifier,
-          accessibilityDescription: normalizedDescription,
-          maximumPixelDimension: maximumPixelDimension,
-          compressionQuality: normalizedQuality,
-          checkCancellation: true)
-      }
+      let content = try? await cache.cachedOrProduce(
+        for: key,
+        validateResult: false,
+        produce: {
+          try encodeImageContent(
+            imageData: imageData,
+            contentIdentifier: normalizedIdentifier,
+            accessibilityDescription: normalizedDescription,
+            maximumPixelDimension: maximumPixelDimension,
+            compressionQuality: normalizedQuality,
+            checkCancellation: true)
+        })
     else {
       return nil
     }
@@ -784,19 +788,23 @@ public enum AdaptiveImageGlyphForge {
     key: AdaptiveGlyphCache.Key,
     cache: AdaptiveGlyphCache
   ) async -> AdaptiveGlyphCache.GlyphEntryHit? {
+    guard !Task.isCancelled else { return nil }
     if let cached = await cache.glyphEntry(for: key) {
       return cached
     }
     guard
-      let content = try? await cache.cachedOrProduce(for: key, validateResult: false) {
-        try encodeImageContent(
-          cgImage: cgImage,
-          contentIdentifier: normalizedIdentifier,
-          accessibilityDescription: normalizedDescription,
-          maximumPixelDimension: maximumPixelDimension,
-          compressionQuality: normalizedQuality,
-          checkCancellation: true)
-      }
+      let content = try? await cache.cachedOrProduce(
+        for: key,
+        validateResult: false,
+        produce: {
+          try encodeImageContent(
+            cgImage: cgImage,
+            contentIdentifier: normalizedIdentifier,
+            accessibilityDescription: normalizedDescription,
+            maximumPixelDimension: maximumPixelDimension,
+            compressionQuality: normalizedQuality,
+            checkCancellation: true)
+        })
     else {
       return nil
     }

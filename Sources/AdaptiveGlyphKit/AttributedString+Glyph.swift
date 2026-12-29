@@ -327,7 +327,7 @@ extension AttributedString {
       else {
         return AttributedString(fallback)
       }
-      await cache.attachAttributedString(run, for: key, matching: resolved.imageContent)
+      await cache.attachAttributedString(run, for: key, matching: resolved.data)
       return run
     }
 
