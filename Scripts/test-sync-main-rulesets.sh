@@ -46,19 +46,18 @@ assert manifest["ruleset"]["enforcement"] == "evaluate", (
 expected_checks = {
     "AdaptiveGlyphKit": [
         "minimum-xcode",
-        "newest-stable",
+        "platform-matrix (macos)",
+        "platform-matrix (ios)",
         "watchos",
-        "fixture-provenance",
         "Build DocC site",
     ],
     "BluemojiKit": [
-        "Format & lint",
-        "Test and build SDKs",
+        "Run Swift tests",
+        "Build iOS simulator SDK in Release",
         "Build DocC site",
     ],
     "CatbirdBrand": [
         "Validate tokens and codegen parity",
-        "Format & lint",
         "Test and build SDKs",
         "Build DocC site",
     ],
@@ -200,7 +199,7 @@ try:
     assert state.snapshot_requests() == [], f"dry-run made unexpected HTTP calls: {state.snapshot_requests()}"
     for repo_name in expected_checks:
         assert f"=== joshlacal/{repo_name} (enforcement=evaluate) ===" in res.stdout, res.stdout
-    assert '"Format & lint"' in res.stdout
+    assert '"Run Swift tests"' in res.stdout
     assert '"Test and build SDKs"' in res.stdout
     assert '"Validate tokens and codegen parity"' in res.stdout
 
