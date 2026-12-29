@@ -59,7 +59,13 @@ jobs:
       - name: Run the complete suite on watchOS 11.0 (minimum deployment)
         shell: bash
         run: |
-          /usr/bin/xcodebuild -downloadPlatform watchOS -buildVersion 11.0
+          if ! /usr/bin/xcrun simctl list runtimes available -j | jq -e '
+            .runtimes[]
+            | select(.isAvailable == true and .identifier == "com.apple.CoreSimulator.SimRuntime.watchOS-11-0")
+          ' >/dev/null; then
+            /usr/bin/xcodebuild -downloadPlatform watchOS
+          fi
+          /usr/bin/xcrun simctl list runtimes
           /usr/bin/xcrun simctl list runtimes | grep -F 'watchOS 11.0'
           WATCH_RUNTIME_ID=com.apple.CoreSimulator.SimRuntime.watchOS-11-0
           WATCH_UDID="$(bash Scripts/select-watch-simulator.sh "$WATCH_RUNTIME_ID")"
