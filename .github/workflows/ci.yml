@@ -10,7 +10,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   format-lint:
@@ -28,6 +28,9 @@ jobs:
           set -euo pipefail
           test -d "$DEVELOPER_DIR"
           bash Scripts/lint-swift-format.sh
+      - name: Validate main branch ruleset manifest and workflow drift
+        shell: bash
+        run: bash Scripts/test-sync-main-rulesets.sh
 
   minimum-xcode:
     runs-on: macos-15
