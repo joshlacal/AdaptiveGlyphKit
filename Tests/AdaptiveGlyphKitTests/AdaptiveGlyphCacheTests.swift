@@ -678,4 +678,193 @@ struct AdaptiveGlyphCacheTests {
     #expect(await gate.cancelledCount == 1)
     #expect(await cache.imageContent(for: key) == insertedPayload)
   }
+
+  private actor ConcurrencyTracker {
+    private(set) var activeCount = 0
+    private(set) var peakActiveCount = 0
+    private(set) var totalStarted = 0
+
+    func enter() {
+      activeCount += 1
+      totalStarted += 1
+      if activeCount > peakActiveCount {
+        peakActiveCount = activeCount
+      }
+    }
+
+    func exit() {
+      activeCount -= 1
+    }
+  }
+
+  @Test("clamps non-positive maxConcurrentProductions to 1 and bounds default")
+  func clampsMaxConcurrentProductions() {
+    #expect((3...4).contains(AdaptiveGlyphCache.defaultMaxConcurrentProductions))
+    #expect(AdaptiveGlyphCache(maxConcurrentProductions: 0).maxConcurrentProductions == 1)
+    #expect(AdaptiveGlyphCache(maxConcurrentProductions: -4).maxConcurrentProductions == 1)
+    #expect(AdaptiveGlyphCache(maxConcurrentProductions: 2).maxConcurrentProductions == 2)
+  }
+
+  @Test("burst of distinct misses never exceeds maxConcurrentProductions")
+  func boundsConcurrentProductionsUnderBurst() async throws {
+    let payload = try validFixtureData()
+    let maxConcurrency = 2
+    let burstCount = 24
+    let cache = AdaptiveGlyphCache(
+      countLimit: burstCount,
+      totalByteLimit: payload.count * burstCount,
+      maxConcurrentProductions: maxConcurrency)
+    let tracker = ConcurrencyTracker()
+
+    let results = try await withThrowingTaskGroup(of: Data.self) { group in
+      for index in 0..<burstCount {
+        let key = AdaptiveGlyphCache.Key(
+          contentIdentifier: "burst-\(index)",
+          maximumDimension: 128)
+        group.addTask {
+          try await cache.imageContent(for: key) {
+            await tracker.enter()
+            await Task.yield()
+            await Task.yield()
+            await tracker.exit()
+            return payload
+          }
+        }
+      }
+
+      var collected: [Data] = []
+      for try await data in group {
+        collected.append(data)
+      }
+      return collected
+    }
+
+    #expect(results.count == burstCount)
+    for data in results {
+      #expect(data == payload)
+    }
+    #expect(await tracker.totalStarted == burstCount)
+    #expect(await tracker.peakActiveCount <= maxConcurrency)
+    #expect(await tracker.activeCount == 0)
+    #expect(await cache.count == burstCount)
+  }
+
+  @Test("cancelling a queued miss before a slot opens throws immediately and never runs produce")
+  func cancellingQueuedMissNeverInvokesProduce() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache(maxConcurrentProductions: 1)
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "active-slot", maximumDimension: 128)
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "queued-cancel", maximumDimension: 128)
+    let gateA = TestGate()
+    let gateB = TestGate()
+
+    let waiterA = Task {
+      try await cache.imageContent(for: keyA) {
+        try await gateA.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    await gateA.waitUntilEntered()
+
+    let waiterB = Task {
+      try await cache.imageContent(for: keyB) {
+        try await gateB.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    waiterB.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await waiterB.value
+    }
+
+    await gateA.release()
+    #expect(try await waiterA.value == payload)
+    #expect(await gateB.enteredCount == 0)
+    #expect(await cache.imageContent(for: keyB) == nil)
+  }
+
+  @Test("queued miss coalesces waiters and survives partial waiter cancellation")
+  func queuedMissCoalescesAndSurvivesPartialCancellation() async throws {
+    let payload = try validFixtureData()
+    let cache = AdaptiveGlyphCache(maxConcurrentProductions: 1)
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "active-for-q", maximumDimension: 128)
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "queued-shared", maximumDimension: 128)
+    let gateA = TestGate()
+    let trackerB = ConcurrencyTracker()
+
+    let waiterA = Task {
+      try await cache.imageContent(for: keyA) {
+        try await gateA.enterAndWaitForRelease()
+        return payload
+      }
+    }
+    await gateA.waitUntilEntered()
+
+    let waiterB1 = Task {
+      try await cache.imageContent(for: keyB) {
+        await trackerB.enter()
+        await trackerB.exit()
+        return payload
+      }
+    }
+    let waiterB2 = Task {
+      try await cache.imageContent(for: keyB) {
+        await trackerB.enter()
+        await trackerB.exit()
+        return payload
+      }
+    }
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    waiterB1.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await waiterB1.value
+    }
+
+    await gateA.release()
+    #expect(try await waiterA.value == payload)
+    #expect(try await waiterB2.value == payload)
+    #expect(await trackerB.totalStarted == 1)
+    #expect(await cache.imageContent(for: keyB) == payload)
+  }
+
+  @Test("insert during queued miss delivers waiter result without overwriting inserted value")
+  func insertDuringQueuedMissDoesNotOverwriteInsertedValue() async throws {
+    let stalePayload = try validFixtureData()
+    let insertedPayload = try distinctValidFixtureData(paddingBytes: 1)
+    let cache = AdaptiveGlyphCache(maxConcurrentProductions: 1)
+    let keyA = AdaptiveGlyphCache.Key(contentIdentifier: "active-for-inv", maximumDimension: 128)
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "queued-inv", maximumDimension: 128)
+    let gateA = TestGate()
+
+    let waiterA = Task {
+      try await cache.imageContent(for: keyA) {
+        try await gateA.enterAndWaitForRelease()
+        return stalePayload
+      }
+    }
+    await gateA.waitUntilEntered()
+
+    let waiterB = Task {
+      try await cache.imageContent(for: keyB) {
+        stalePayload
+      }
+    }
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    #expect(await cache.insert(insertedPayload, for: keyB))
+    await gateA.release()
+
+    #expect(try await waiterA.value == stalePayload)
+    #expect(try await waiterB.value == stalePayload)
+    #expect(await cache.imageContent(for: keyB) == insertedPayload)
+  }
 }

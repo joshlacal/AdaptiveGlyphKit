@@ -1,4 +1,5 @@
 import CoreGraphics
+import Dispatch
 import Foundation
 import ImageIO
 import Synchronization
@@ -57,6 +58,72 @@ private final class TaskBox: Sendable {
 
   func cancel() {
     task.withLock { $0?.cancel() }
+  }
+}
+
+private final class WorkerConcurrencyRecorder: Sendable {
+  struct Snapshot: Sendable {
+    var active = 0
+    var peak = 0
+    var completed = 0
+    var allOnWorkerQueue = true
+    var anyOnMainThread = false
+  }
+
+  private let state = Mutex(Snapshot())
+
+  func enter(isOnWorkerQueue: Bool, isMainThread: Bool) {
+    state.withLock { snapshot in
+      snapshot.active += 1
+      if snapshot.active > snapshot.peak {
+        snapshot.peak = snapshot.active
+      }
+      if !isOnWorkerQueue {
+        snapshot.allOnWorkerQueue = false
+      }
+      if isMainThread {
+        snapshot.anyOnMainThread = true
+      }
+    }
+  }
+
+  func exit() {
+    state.withLock { snapshot in
+      snapshot.active -= 1
+      snapshot.completed += 1
+    }
+  }
+
+  func snapshot() -> Snapshot {
+    state.withLock { $0 }
+  }
+}
+
+private final class WorkerStageRecorder: Sendable {
+  struct Entry: Sendable {
+    let stage: AdaptiveImageGlyphForge.ForgeStage
+    let isMainThread: Bool
+    let isOnWorkerQueue: Bool
+  }
+
+  private let entries = Mutex<[Entry]>([])
+
+  func record(
+    _ stage: AdaptiveImageGlyphForge.ForgeStage,
+    isMainThread: Bool,
+    isOnWorkerQueue: Bool
+  ) {
+    entries.withLock {
+      $0.append(
+        Entry(
+          stage: stage,
+          isMainThread: isMainThread,
+          isOnWorkerQueue: isOnWorkerQueue))
+    }
+  }
+
+  func snapshot() -> [Entry] {
+    entries.withLock { $0 }
   }
 }
 
@@ -134,6 +201,136 @@ struct AsyncGlyphForgeTests {
       imageContent: fixture,
       fallback: ":blue-circle:")
     #expect(String(rendered.characters) == "\u{FFFC}")
+  }
+
+  @Test("GlyphWorkerPool bounds concurrent GCD execution and drops cancelled queued jobs")
+  func workerPoolBoundsConcurrencyAndDropsCancelledQueuedJobs() async throws {
+    let pool = GlyphWorkerPool(maxConcurrentOperations: 2, label: "com.adaptiveglyphkit.test.burst")
+    let recorder = WorkerConcurrencyRecorder()
+    let totalJobs = 24
+
+    let results = try await withThrowingTaskGroup(of: Int.self) { group in
+      for index in 0..<totalJobs {
+        group.addTask {
+          try await pool.run {
+            recorder.enter(
+              isOnWorkerQueue: GlyphWorkerPool.isOnWorkerQueue,
+              isMainThread: isExecutingOnMainThread())
+            Thread.sleep(forTimeInterval: 0.002)
+            recorder.exit()
+            return index
+          }
+        }
+      }
+
+      var outputs: [Int] = []
+      for try await value in group {
+        outputs.append(value)
+      }
+      return outputs
+    }
+
+    let snapshot = recorder.snapshot()
+    #expect(results.count == totalJobs)
+    #expect(snapshot.completed == totalJobs)
+    #expect(snapshot.peak <= 2)
+    #expect(snapshot.allOnWorkerQueue)
+    #expect(!snapshot.anyOnMainThread)
+
+    // Cancelling a queued job before a slot opens throws immediately and never runs work.
+    let singleSlotPool = GlyphWorkerPool(
+      maxConcurrentOperations: 1,
+      label: "com.adaptiveglyphkit.test.cancel")
+    let (startedStream, startedContinuation) = AsyncStream<Void>.makeStream()
+    let releaseSemaphore = DispatchSemaphore(value: 0)
+    let queuedJobCounter = EncodeCounter()
+
+    let blockingJob = Task {
+      try await singleSlotPool.run {
+        startedContinuation.yield()
+        releaseSemaphore.wait()
+        return 1
+      }
+    }
+    var startedIterator = startedStream.makeAsyncIterator()
+    _ = await startedIterator.next()
+
+    let queuedJob = Task {
+      try await singleSlotPool.run {
+        queuedJobCounter.increment()
+        return 2
+      }
+    }
+    for _ in 0..<5 {
+      await Task.yield()
+    }
+
+    queuedJob.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await queuedJob.value
+    }
+
+    releaseSemaphore.signal()
+    #expect(try await blockingJob.value == 1)
+    #expect(queuedJobCounter.value() == 0)
+  }
+
+  @Test("unrelated Swift async tasks make progress while bounded GCD worker slots are saturated")
+  func unrelatedAsyncTasksProgressWhileWorkerPoolSaturated() async throws {
+    let pool = GlyphWorkerPool(
+      maxConcurrentOperations: 2,
+      label: "com.adaptiveglyphkit.test.saturation")
+    let (startedStream, startedContinuation) = AsyncStream<Void>.makeStream()
+    let releaseSemaphore = DispatchSemaphore(value: 0)
+
+    let blockingTasks = (0..<2).map { index in
+      Task {
+        try await pool.run {
+          startedContinuation.yield()
+          releaseSemaphore.wait()
+          return index
+        }
+      }
+    }
+
+    var startedIterator = startedStream.makeAsyncIterator()
+    _ = await startedIterator.next()
+    _ = await startedIterator.next()
+
+    let queuedTasks = (0..<30).map { index in
+      Task {
+        try await pool.run {
+          index
+        }
+      }
+    }
+
+    // While both worker slots are blocked on GCD threads and 30 jobs are queued,
+    // unrelated cooperative async tasks must complete promptly.
+    let unrelatedSum = await withTaskGroup(of: Int.self) { group in
+      for value in 1...16 {
+        group.addTask {
+          await Task.yield()
+          return value
+        }
+      }
+      var total = 0
+      for await value in group {
+        total += value
+      }
+      return total
+    }
+    #expect(unrelatedSum == 136)
+
+    releaseSemaphore.signal()
+    releaseSemaphore.signal()
+
+    for task in blockingTasks {
+      _ = try await task.value
+    }
+    for task in queuedTasks {
+      _ = try await task.value
+    }
   }
 
   #if !os(watchOS)
@@ -837,6 +1034,118 @@ struct AsyncGlyphForgeTests {
         compressionQuality: 0.3,
         cache: dataCache)
       #expect(String(attrLow.characters) == "\u{FFFC}")
+    }
+
+    @Test(
+      "async makeImageContent and makeGlyph execute ImageIO, CoreGraphics, and HEIC work on the bounded GCD worker queue",
+      .requiresHEICEncoder)
+    func asyncForgeExecutesOnBoundedWorkerQueue() async throws {
+      let png = TestImageSupport.blueCirclePNG(size: 96)
+      let cgImage = EncodingTestFixtures.solidImage(width: 96, height: 96)
+      let cache = AdaptiveGlyphCache(maxConcurrentProductions: 2)
+      let recorder = WorkerStageRecorder()
+
+      try await AdaptiveImageGlyphForge.$onStage.withValue(
+        { stage in
+          recorder.record(
+            stage,
+            isMainThread: isExecutingOnMainThread(),
+            isOnWorkerQueue: GlyphWorkerPool.isOnWorkerQueue)
+        },
+        operation: {
+          let uncachedData = try await AdaptiveImageGlyphForge.makeImageContent(
+            imageData: png,
+            contentIdentifier: "worker-queue-uncached-data",
+            maximumDimension: 64,
+            cache: nil)
+          #expect(!uncachedData.isEmpty)
+
+          let uncachedCG = try await AdaptiveImageGlyphForge.makeImageContent(
+            cgImage: cgImage,
+            contentIdentifier: "worker-queue-uncached-cg",
+            maximumDimension: 64,
+            cache: nil)
+          #expect(!uncachedCG.isEmpty)
+
+          let cachedGlyph = await AdaptiveImageGlyphForge.makeGlyph(
+            imageData: png,
+            contentIdentifier: "worker-queue-cached-glyph",
+            maximumDimension: 64,
+            cache: cache)
+          #expect(cachedGlyph != nil)
+
+          let preForgedGlyph = await AdaptiveImageGlyphForge.makeGlyph(
+            imageContent: uncachedData,
+            cache: cache)
+          #expect(preForgedGlyph != nil)
+        })
+
+      let entries = recorder.snapshot()
+      #expect(!entries.isEmpty)
+      for entry in entries {
+        #expect(!entry.isMainThread)
+        #expect(entry.isOnWorkerQueue)
+      }
+    }
+
+    @Test(
+      "burst of 32 distinct uncached async encodes runs on worker queue while unrelated async tasks complete",
+      .requiresHEICEncoder)
+    func burstOf32UncachedEncodesKeepsCooperativePoolResponsive() async throws {
+      let png = TestImageSupport.blueCirclePNG(size: 96)
+      let burstCount = 32
+      let recorder = WorkerStageRecorder()
+
+      let encodeCount = try await AdaptiveImageGlyphForge.$onStage.withValue(
+        { stage in
+          recorder.record(
+            stage,
+            isMainThread: isExecutingOnMainThread(),
+            isOnWorkerQueue: GlyphWorkerPool.isOnWorkerQueue)
+        },
+        operation: {
+          try await withThrowingTaskGroup(of: Data.self) { group in
+            for index in 0..<burstCount {
+              group.addTask {
+                try await AdaptiveImageGlyphForge.makeImageContent(
+                  imageData: png,
+                  contentIdentifier: "uncached-burst-\(index)",
+                  maximumDimension: 64,
+                  cache: nil)
+              }
+            }
+
+            let unrelatedCompleted = await withTaskGroup(of: Int.self) { unrelated in
+              for value in 0..<16 {
+                unrelated.addTask {
+                  await Task.yield()
+                  return value
+                }
+              }
+              var count = 0
+              for await _ in unrelated {
+                count += 1
+              }
+              return count
+            }
+            #expect(unrelatedCompleted == 16)
+
+            var completed = 0
+            for try await data in group {
+              #expect(!data.isEmpty)
+              completed += 1
+            }
+            return completed
+          }
+        })
+
+      #expect(encodeCount == burstCount)
+      let entries = recorder.snapshot()
+      #expect(!entries.isEmpty)
+      for entry in entries {
+        #expect(!entry.isMainThread)
+        #expect(entry.isOnWorkerQueue)
+      }
     }
   #endif
 }
