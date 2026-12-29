@@ -303,14 +303,35 @@ public enum AdaptiveImageGlyphForge {
     cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
-    guard
-      let content = try? await makeImageContent(
+    guard let normalizedIdentifier = try? normalizedContentIdentifier(contentIdentifier) else {
+      return nil
+    }
+    let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
+    let normalizedQuality = normalizedCompressionQuality(compressionQuality)
+    if let cache {
+      let key = AdaptiveGlyphCache.Key(
+        contentIdentifier: normalizedIdentifier,
+        maximumPixelDimension: maximumPixelDimension,
+        accessibilityDescription: normalizedDescription,
+        compressionQuality: normalizedQuality)
+      return await resolvedGlyph(
         imageData: imageData,
-        contentIdentifier: contentIdentifier,
-        accessibilityDescription: accessibilityDescription,
-        maximumDimension: maximumDimension,
-        compressionQuality: compressionQuality,
-        cache: cache)
+        normalizedIdentifier: normalizedIdentifier,
+        normalizedDescription: normalizedDescription,
+        maximumPixelDimension: maximumPixelDimension,
+        normalizedQuality: normalizedQuality,
+        key: key,
+        cache: cache)?.glyph
+    }
+    guard
+      let content = try? encodeImageContent(
+        imageData: imageData,
+        contentIdentifier: normalizedIdentifier,
+        accessibilityDescription: normalizedDescription,
+        maximumPixelDimension: maximumPixelDimension,
+        compressionQuality: normalizedQuality,
+        checkCancellation: true)
     else {
       return nil
     }
@@ -368,14 +389,35 @@ public enum AdaptiveImageGlyphForge {
     cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
-    guard
-      let content = try? await makeImageContent(
+    guard let normalizedIdentifier = try? normalizedContentIdentifier(contentIdentifier) else {
+      return nil
+    }
+    let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
+    let normalizedQuality = normalizedCompressionQuality(compressionQuality)
+    if let cache {
+      let key = AdaptiveGlyphCache.Key(
+        contentIdentifier: normalizedIdentifier,
+        maximumPixelDimension: maximumPixelDimension,
+        accessibilityDescription: normalizedDescription,
+        compressionQuality: normalizedQuality)
+      return await resolvedGlyph(
         cgImage: cgImage,
-        contentIdentifier: contentIdentifier,
-        accessibilityDescription: accessibilityDescription,
-        maximumDimension: maximumDimension,
-        compressionQuality: compressionQuality,
-        cache: cache)
+        normalizedIdentifier: normalizedIdentifier,
+        normalizedDescription: normalizedDescription,
+        maximumPixelDimension: maximumPixelDimension,
+        normalizedQuality: normalizedQuality,
+        key: key,
+        cache: cache)?.glyph
+    }
+    guard
+      let content = try? encodeImageContent(
+        cgImage: cgImage,
+        contentIdentifier: normalizedIdentifier,
+        accessibilityDescription: normalizedDescription,
+        maximumPixelDimension: maximumPixelDimension,
+        compressionQuality: normalizedQuality,
+        checkCancellation: true)
     else {
       return nil
     }
@@ -421,20 +463,43 @@ public enum AdaptiveImageGlyphForge {
     imageContent: Data,
     cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
+    guard !Task.isCancelled else { return nil }
+    guard
+      !imageContent.isEmpty,
+      imageContent.count <= maximumImageContentByteCount
+    else {
+      return nil
+    }
+    let digest = cache != nil ? AdaptiveGlyphCache.digest(for: imageContent) : nil
+    if let cache, let digest,
+      let hit = await cache.validatedEntry(matching: imageContent, digest: digest)
+    {
+      if let cachedGlyph = hit.glyph {
+        return cachedGlyph
+      }
+      onStage?(.beforeSystemGlyph)
+      guard !Task.isCancelled else { return nil }
+      guard let glyph = systemGlyph(imageContent: imageContent) else { return nil }
+      await cache.attachGlyph(glyph, for: hit.key, matching: imageContent)
+      return glyph
+    }
     onStage?(.beforeValidation)
     guard !Task.isCancelled else { return nil }
     let validation = AdaptiveImageGlyphContentValidator.validate(imageContent)
     guard validation.isValid else { return nil }
+    onStage?(.beforeSystemGlyph)
+    guard !Task.isCancelled else { return nil }
+    guard let glyph = systemGlyph(imageContent: imageContent) else { return nil }
     if let cache, let contentIdentifier = validation.contentIdentifier {
       await cache.storeValidated(
         imageContent,
+        digest: digest,
+        glyph: glyph,
         for: AdaptiveGlyphCache.Key(
           contentIdentifier: contentIdentifier,
           accessibilityDescription: validation.accessibilityDescription))
     }
-    onStage?(.beforeSystemGlyph)
-    guard !Task.isCancelled else { return nil }
-    return systemGlyph(imageContent: imageContent)
+    return glyph
   }
 
   /// `NSAdaptiveImageGlyph(imageContent:)` is imported as non-failable but
@@ -443,7 +508,7 @@ public enum AdaptiveImageGlyphForge {
   /// the optimizer removes the nil check and rejected content crashes with an
   /// NSException downstream. Calling alloc/init through the Objective-C
   /// runtime keeps the result optional end to end.
-  private static func systemGlyph(imageContent: Data) -> NSAdaptiveImageGlyph? {
+  static func systemGlyph(imageContent: Data) -> NSAdaptiveImageGlyph? {
     guard
       let allocated =
         NSAdaptiveImageGlyph
@@ -664,10 +729,83 @@ public enum AdaptiveImageGlyphForge {
     case beforeEncode
     case beforeValidation
     case beforeSystemGlyph
+    case beforeAttributedStringBridge
   }
 
   @TaskLocal
   static var onStage: (@Sendable (ForgeStage) -> Void)?
+
+  @available(
+    watchOS, unavailable,
+    message: "Forge on an encoding-capable platform, then pass imageContent."
+  )
+  static func resolvedGlyph(
+    imageData: Data,
+    normalizedIdentifier: String,
+    normalizedDescription: String?,
+    maximumPixelDimension: Int,
+    normalizedQuality: CGFloat,
+    key: AdaptiveGlyphCache.Key,
+    cache: AdaptiveGlyphCache
+  ) async -> AdaptiveGlyphCache.GlyphEntryHit? {
+    if let cached = await cache.glyphEntry(for: key) {
+      return cached
+    }
+    guard
+      let content = try? await cache.cachedOrProduce(for: key, validateResult: false) {
+        try encodeImageContent(
+          imageData: imageData,
+          contentIdentifier: normalizedIdentifier,
+          accessibilityDescription: normalizedDescription,
+          maximumPixelDimension: maximumPixelDimension,
+          compressionQuality: normalizedQuality,
+          checkCancellation: true)
+      }
+    else {
+      return nil
+    }
+    onStage?(.beforeSystemGlyph)
+    guard !Task.isCancelled else { return nil }
+    guard let glyph = systemGlyph(imageContent: content) else { return nil }
+    await cache.attachGlyph(glyph, for: key, matching: content)
+    return AdaptiveGlyphCache.GlyphEntryHit(data: content, glyph: glyph)
+  }
+
+  @available(
+    watchOS, unavailable,
+    message: "Forge on an encoding-capable platform, then pass imageContent."
+  )
+  static func resolvedGlyph(
+    cgImage: CGImage,
+    normalizedIdentifier: String,
+    normalizedDescription: String?,
+    maximumPixelDimension: Int,
+    normalizedQuality: CGFloat,
+    key: AdaptiveGlyphCache.Key,
+    cache: AdaptiveGlyphCache
+  ) async -> AdaptiveGlyphCache.GlyphEntryHit? {
+    if let cached = await cache.glyphEntry(for: key) {
+      return cached
+    }
+    guard
+      let content = try? await cache.cachedOrProduce(for: key, validateResult: false) {
+        try encodeImageContent(
+          cgImage: cgImage,
+          contentIdentifier: normalizedIdentifier,
+          accessibilityDescription: normalizedDescription,
+          maximumPixelDimension: maximumPixelDimension,
+          compressionQuality: normalizedQuality,
+          checkCancellation: true)
+      }
+    else {
+      return nil
+    }
+    onStage?(.beforeSystemGlyph)
+    guard !Task.isCancelled else { return nil }
+    guard let glyph = systemGlyph(imageContent: content) else { return nil }
+    await cache.attachGlyph(glyph, for: key, matching: content)
+    return AdaptiveGlyphCache.GlyphEntryHit(data: content, glyph: glyph)
+  }
 
   private static func encodeImageContent(
     imageData: Data,

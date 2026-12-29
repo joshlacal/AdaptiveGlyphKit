@@ -678,4 +678,126 @@ struct AdaptiveGlyphCacheTests {
     #expect(await gate.cancelledCount == 1)
     #expect(await cache.imageContent(for: key) == insertedPayload)
   }
+
+  @Test("parsed glyph and attributed string attachment keeps byte budget tied to raw HEIC bytes")
+  func parsedArtifactsDoNotChangeByteBudgetAndSyncOnMutations() async throws {
+    let payloadA = try validFixtureData()
+    let payloadB = try distinctValidFixtureData(paddingBytes: 1)
+    let digestA = AdaptiveGlyphCache.digest(for: payloadA)
+    let digestB = AdaptiveGlyphCache.digest(for: payloadB)
+
+    let cache = AdaptiveGlyphCache(countLimit: 2, totalByteLimit: payloadA.count + payloadB.count)
+    let keyA = AdaptiveGlyphCache.Key(
+      contentIdentifier: GlyphFixture.identifier,
+      accessibilityDescription: GlyphFixture.accessibilityDescription)
+    let keyB = AdaptiveGlyphCache.Key(contentIdentifier: "other-key")
+    let keyC = AdaptiveGlyphCache.Key(contentIdentifier: "evictor-key")
+
+    // Pre-forged lookup populates data, glyph, and attributed string.
+    let rendered = await AttributedString.adaptiveImageGlyph(
+      imageContent: payloadA,
+      fallback: ":fallback:",
+      cache: cache)
+    #expect(String(rendered.characters) == "\u{FFFC}")
+    #expect(await cache.count == 1)
+    #expect(await cache.totalByteCount == payloadA.count)
+    #expect(await cache.glyph(for: keyA) != nil)
+    #expect(await cache.attributedString(for: keyA) != nil)
+    let hitA = try #require(await cache.validatedEntry(matching: payloadA, digest: digestA))
+    #expect(hitA.glyph != nil)
+    #expect(hitA.attributedString != nil)
+
+    // Stale attachment with mismatched bytes must not overwrite or repopulate.
+    let parsedGlyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: payloadA))
+    let parsedRun = try #require(AttributedString(adaptiveImageGlyph: parsedGlyph))
+    await cache.attachParsedArtifacts(
+      glyph: parsedGlyph,
+      attributedString: parsedRun,
+      for: keyB,
+      matching: payloadA)
+    #expect(await cache.count == 1)
+    #expect(await cache.glyph(for: keyB) == nil)
+
+    // Replacing an entry via insert clears stale parsed artifacts and old digest index.
+    #expect(await cache.insert(payloadB, for: keyA))
+    #expect(await cache.totalByteCount == payloadB.count)
+    #expect(await cache.glyph(for: keyA) == nil)
+    #expect(await cache.attributedString(for: keyA) == nil)
+    #expect(await cache.validatedEntry(matching: payloadA, digest: digestA) == nil)
+    let hitB = try #require(await cache.validatedEntry(matching: payloadB, digest: digestB))
+    #expect(hitB.glyph == nil)
+    #expect(hitB.attributedString == nil)
+
+    // Stale attachment matching old bytes must not attach to the replaced entry.
+    await cache.attachParsedArtifacts(
+      glyph: parsedGlyph,
+      attributedString: parsedRun,
+      for: keyA,
+      matching: payloadA)
+    #expect(await cache.glyph(for: keyA) == nil)
+    #expect(await cache.attributedString(for: keyA) == nil)
+
+    // LRU eviction clears evicted entry's digest index and parsed artifacts.
+    #expect(await cache.insert(payloadA, for: keyB))
+    #expect(await cache.insert(payloadA, for: keyC))
+    #expect(await cache.imageContent(for: keyA) == nil)
+    #expect(await cache.validatedEntry(matching: payloadB, digest: digestB) == nil)
+
+    // Removing one key sharing payloadA keeps the other key indexed; removing both clears it.
+    await cache.removeValue(for: keyB)
+    #expect(await cache.validatedEntry(matching: payloadA, digest: digestA) != nil)
+    await cache.removeValue(for: keyC)
+    #expect(await cache.validatedEntry(matching: payloadA, digest: digestA) == nil)
+
+    // removeAll clears digest index and parsed artifacts.
+    _ = await AttributedString.adaptiveImageGlyph(
+      imageContent: payloadA,
+      fallback: ":fallback:",
+      cache: cache)
+    #expect(await cache.validatedEntry(matching: payloadA, digest: digestA) != nil)
+    await cache.removeAll()
+    #expect(await cache.validatedEntry(matching: payloadA, digest: digestA) == nil)
+    #expect(await cache.glyph(for: keyA) == nil)
+    #expect(await cache.attributedString(for: keyA) == nil)
+  }
+
+  @Test("warm pre-forged makeGlyph hit does not invalidate in-flight work")
+  func warmPreForgedHitDoesNotInvalidateInFlightWork() async throws {
+    let fixture = try validFixtureData()
+    let inFlightPayload = try distinctValidFixtureData(paddingBytes: 1)
+    let cache = AdaptiveGlyphCache()
+
+    // Seed cache under a forged key and warm its parsed glyph via pre-forged lookup.
+    let forgedKey = AdaptiveGlyphCache.Key(
+      contentIdentifier: GlyphFixture.identifier,
+      maximumDimension: 128,
+      accessibilityDescription: GlyphFixture.accessibilityDescription)
+    #expect(await cache.insert(fixture, for: forgedKey))
+    let firstGlyph = try #require(
+      await AdaptiveImageGlyphForge.makeGlyph(imageContent: fixture, cache: cache))
+    #expect(firstGlyph.contentIdentifier == GlyphFixture.identifier)
+
+    // Start an in-flight producer for the pre-forged key with the same contentIdentifier.
+    let preForgedKey = AdaptiveGlyphCache.Key(
+      contentIdentifier: GlyphFixture.identifier,
+      accessibilityDescription: GlyphFixture.accessibilityDescription)
+    let gate = TestGate()
+    let waiter = Task {
+      try await cache.imageContent(for: preForgedKey) {
+        try await gate.enterAndWaitForRelease()
+        return inFlightPayload
+      }
+    }
+    await gate.waitUntilEntered()
+
+    // A warm pre-forged makeGlyph hit must return the cached glyph without calling
+    // storeValidated or invalidating the in-flight producer.
+    let warmGlyph = try #require(
+      await AdaptiveImageGlyphForge.makeGlyph(imageContent: fixture, cache: cache))
+    #expect(warmGlyph.contentIdentifier == GlyphFixture.identifier)
+
+    await gate.release()
+    #expect(try await waiter.value == inFlightPayload)
+    #expect(await cache.imageContent(for: preForgedKey) == inFlightPayload)
+  }
 }

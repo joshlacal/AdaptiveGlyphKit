@@ -136,6 +136,117 @@ struct AsyncGlyphForgeTests {
     #expect(String(rendered.characters) == "\u{FFFC}")
   }
 
+  @Test(
+    "warm pre-forged makeGlyph and AttributedString hits skip validation, parsing, and bridging"
+  )
+  func warmPreForgedHitsSkipValidationParsingAndBridging() async throws {
+    let fixture = try GlyphFixture.data(named: "project-owned-blue-glyph", extension: "heic")
+    let cache = AdaptiveGlyphCache()
+
+    // Empty and oversized inputs are rejected before validation.
+    let rejectRecorder = StageRecorder()
+    let emptyResult = await AdaptiveImageGlyphForge.$onStage.withValue(
+      { stage in
+        rejectRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+      },
+      operation: {
+        await AdaptiveImageGlyphForge.makeGlyph(imageContent: Data(), cache: cache)
+      })
+    let oversized = Data(
+      repeating: 0,
+      count: AdaptiveImageGlyphForge.maximumImageContentByteCount + 1)
+    let oversizedResult = await AdaptiveImageGlyphForge.$onStage.withValue(
+      { stage in
+        rejectRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+      },
+      operation: {
+        await AdaptiveImageGlyphForge.makeGlyph(imageContent: oversized, cache: cache)
+      })
+    #expect(emptyResult == nil)
+    #expect(oversizedResult == nil)
+    #expect(rejectRecorder.snapshot().stages.isEmpty)
+
+    // Cold makeGlyph runs validation and system glyph parsing off @MainActor.
+    let coldGlyph = try #require(
+      await AdaptiveImageGlyphForge.makeGlyph(imageContent: fixture, cache: cache))
+    #expect(coldGlyph.contentIdentifier == GlyphFixture.identifier)
+
+    // Warm makeGlyph skips validation and system glyph parsing.
+    let warmGlyphRecorder = StageRecorder()
+    let warmGlyph = try #require(
+      await AdaptiveImageGlyphForge.$onStage.withValue(
+        { stage in
+          warmGlyphRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+        },
+        operation: {
+          await AdaptiveImageGlyphForge.makeGlyph(imageContent: fixture, cache: cache)
+        }))
+    #expect(warmGlyph.contentIdentifier == GlyphFixture.identifier)
+    #expect(warmGlyphRecorder.snapshot().stages.isEmpty)
+
+    // First AttributedString call reuses cached glyph and bridges once off @MainActor.
+    let firstAttrRecorder = StageRecorder()
+    let firstAttr = await AdaptiveImageGlyphForge.$onStage.withValue(
+      { stage in
+        firstAttrRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+      },
+      operation: {
+        await AttributedString.adaptiveImageGlyph(
+          imageContent: fixture,
+          fallback: ":blue-circle:",
+          cache: cache)
+      })
+    #expect(String(firstAttr.characters) == "\u{FFFC}")
+    let firstAttrSnapshot = firstAttrRecorder.snapshot()
+    #expect(firstAttrSnapshot.stages == [.beforeAttributedStringBridge])
+    #expect(firstAttrSnapshot.ranOnMainThread[.beforeAttributedStringBridge] == false)
+
+    // Second AttributedString call returns cached run with zero stage work.
+    let warmAttrRecorder = StageRecorder()
+    let secondAttr = await AdaptiveImageGlyphForge.$onStage.withValue(
+      { stage in
+        warmAttrRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+      },
+      operation: {
+        await AttributedString.adaptiveImageGlyph(
+          imageContent: fixture,
+          fallback: ":blue-circle:",
+          cache: cache)
+      })
+    #expect(String(secondAttr.characters) == "\u{FFFC}")
+    #expect(warmAttrRecorder.snapshot().stages.isEmpty)
+
+    // Modified invalid bytes miss the digest index and run full validation preflight.
+    var corrupted = fixture
+    corrupted[0] ^= 0xFF
+    let invalidRecorder = StageRecorder()
+    let rejected = await AdaptiveImageGlyphForge.$onStage.withValue(
+      { stage in
+        invalidRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+      },
+      operation: {
+        await AdaptiveImageGlyphForge.makeGlyph(imageContent: corrupted, cache: cache)
+      })
+    #expect(rejected == nil)
+    #expect(invalidRecorder.snapshot().stages == [.beforeValidation])
+
+    // Removing the key invalidates the digest index so the next call revalidates.
+    let key = AdaptiveGlyphCache.Key(
+      contentIdentifier: GlyphFixture.identifier,
+      accessibilityDescription: GlyphFixture.accessibilityDescription)
+    await cache.removeValue(for: key)
+    let afterRemoveRecorder = StageRecorder()
+    let reloaded = await AdaptiveImageGlyphForge.$onStage.withValue(
+      { stage in
+        afterRemoveRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+      },
+      operation: {
+        await AdaptiveImageGlyphForge.makeGlyph(imageContent: fixture, cache: cache)
+      })
+    #expect(reloaded != nil)
+    #expect(afterRemoveRecorder.snapshot().stages == [.beforeValidation, .beforeSystemGlyph])
+  }
+
   #if !os(watchOS)
     @Test(
       "synchronous 0.1.0 source-image forging APIs compile and run inside async functions without await",
@@ -837,6 +948,154 @@ struct AsyncGlyphForgeTests {
         compressionQuality: 0.3,
         cache: dataCache)
       #expect(String(attrLow.characters) == "\u{FFFC}")
+    }
+
+    @Test(
+      "warm makeGlyph(imageData:), makeGlyph(cgImage:), and AttributedString hits skip parsing and bridging",
+      .requiresHEICEncoder)
+    func warmSourceImageHitsSkipParsingAndBridging() async throws {
+      let png = TestImageSupport.blueCirclePNG(size: 128)
+      let cgImage = EncodingTestFixtures.solidImage(width: 96, height: 96)
+      let cache = AdaptiveGlyphCache()
+
+      // Byte-only makeImageContent stores raw bytes without parsing or bridging.
+      let dataID = "warm-source-data"
+      let rawBytes = try await AdaptiveImageGlyphForge.makeImageContent(
+        imageData: png,
+        contentIdentifier: dataID,
+        accessibilityDescription: "blue",
+        maximumDimension: 128,
+        cache: cache)
+      #expect(!rawBytes.isEmpty)
+      let dataKey = AdaptiveGlyphCache.Key(
+        contentIdentifier: dataID,
+        maximumDimension: 128,
+        accessibilityDescription: "blue")
+      #expect(await cache.glyph(for: dataKey) == nil)
+      #expect(await cache.attributedString(for: dataKey) == nil)
+
+      // First makeGlyph reuses raw bytes and parses NSAdaptiveImageGlyph once off @MainActor.
+      let firstDataGlyphRecorder = StageRecorder()
+      let firstDataGlyph = try #require(
+        await AdaptiveImageGlyphForge.$onStage.withValue(
+          { stage in
+            firstDataGlyphRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+          },
+          operation: {
+            await AdaptiveImageGlyphForge.makeGlyph(
+              imageData: png,
+              contentIdentifier: dataID,
+              accessibilityDescription: "blue",
+              maximumDimension: 128,
+              cache: cache)
+          }))
+      #expect(firstDataGlyph.contentIdentifier == dataID)
+      let firstDataGlyphSnapshot = firstDataGlyphRecorder.snapshot()
+      #expect(firstDataGlyphSnapshot.stages == [.beforeSystemGlyph])
+      #expect(firstDataGlyphSnapshot.ranOnMainThread[.beforeSystemGlyph] == false)
+
+      // Second makeGlyph(imageData:) hits cached glyph with zero stage work.
+      let secondDataGlyphRecorder = StageRecorder()
+      let secondDataGlyph = try #require(
+        await AdaptiveImageGlyphForge.$onStage.withValue(
+          { stage in
+            secondDataGlyphRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+          },
+          operation: {
+            await AdaptiveImageGlyphForge.makeGlyph(
+              imageData: png,
+              contentIdentifier: dataID,
+              accessibilityDescription: "blue",
+              maximumDimension: 128,
+              cache: cache)
+          }))
+      #expect(secondDataGlyph.contentIdentifier == dataID)
+      #expect(secondDataGlyphRecorder.snapshot().stages.isEmpty)
+
+      // First AttributedString(from:) reuses cached glyph and bridges once off @MainActor.
+      let firstAttrRecorder = StageRecorder()
+      let firstAttr = await AdaptiveImageGlyphForge.$onStage.withValue(
+        { stage in
+          firstAttrRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+        },
+        operation: {
+          await AttributedString.adaptiveImageGlyph(
+            from: png,
+            contentIdentifier: dataID,
+            accessibilityDescription: "blue",
+            fallback: ":blue:",
+            maximumDimension: 128,
+            cache: cache)
+        })
+      #expect(String(firstAttr.characters) == "\u{FFFC}")
+      let firstAttrSnapshot = firstAttrRecorder.snapshot()
+      #expect(firstAttrSnapshot.stages == [.beforeAttributedStringBridge])
+      #expect(firstAttrSnapshot.ranOnMainThread[.beforeAttributedStringBridge] == false)
+
+      // Second AttributedString(from:) hits cached AttributedString with zero stage work.
+      let secondAttrRecorder = StageRecorder()
+      let secondAttr = await AdaptiveImageGlyphForge.$onStage.withValue(
+        { stage in
+          secondAttrRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+        },
+        operation: {
+          await AttributedString.adaptiveImageGlyph(
+            from: png,
+            contentIdentifier: dataID,
+            accessibilityDescription: "blue",
+            fallback: ":blue:",
+            maximumDimension: 128,
+            cache: cache)
+        })
+      #expect(String(secondAttr.characters) == "\u{FFFC}")
+      #expect(secondAttrRecorder.snapshot().stages.isEmpty)
+
+      // CGImage makeGlyph caches and reuses parsed NSAdaptiveImageGlyph on warm hit.
+      let cgID = "warm-source-cg"
+      let firstCGGlyph = try #require(
+        await AdaptiveImageGlyphForge.makeGlyph(
+          cgImage: cgImage,
+          contentIdentifier: cgID,
+          accessibilityDescription: "solid",
+          maximumDimension: 64,
+          cache: cache))
+      #expect(firstCGGlyph.contentIdentifier == cgID)
+
+      let warmCGRecorder = StageRecorder()
+      let secondCGGlyph = try #require(
+        await AdaptiveImageGlyphForge.$onStage.withValue(
+          { stage in
+            warmCGRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+          },
+          operation: {
+            await AdaptiveImageGlyphForge.makeGlyph(
+              cgImage: cgImage,
+              contentIdentifier: cgID,
+              accessibilityDescription: "solid",
+              maximumDimension: 64,
+              cache: cache)
+          }))
+      #expect(secondCGGlyph.contentIdentifier == cgID)
+      #expect(warmCGRecorder.snapshot().stages.isEmpty)
+
+      // Modified valid bytes under an existing contentIdentifier miss the digest index.
+      let altBytes = try AdaptiveImageGlyphForge.makeImageContent(
+        cgImage: EncodingTestFixtures.solidImage(width: 64, height: 64),
+        contentIdentifier: dataID,
+        accessibilityDescription: "blue",
+        maximumDimension: 64)
+      #expect(altBytes != rawBytes)
+      let modifiedRecorder = StageRecorder()
+      let modifiedGlyph = try #require(
+        await AdaptiveImageGlyphForge.$onStage.withValue(
+          { stage in
+            modifiedRecorder.record(stage, isMainThread: isExecutingOnMainThread())
+          },
+          operation: {
+            await AdaptiveImageGlyphForge.makeGlyph(imageContent: altBytes, cache: cache)
+          }))
+      #expect(modifiedGlyph.contentIdentifier == dataID)
+      #expect(modifiedRecorder.snapshot().stages == [.beforeValidation, .beforeSystemGlyph])
     }
   #endif
 }

@@ -74,11 +74,87 @@ extension AttributedString {
     fallback: String,
     cache: AdaptiveGlyphCache?
   ) async -> AttributedString {
+    guard !Task.isCancelled else { return AttributedString(fallback) }
     guard
-      !Task.isCancelled,
+      !imageContent.isEmpty,
+      imageContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount
+    else {
+      return AttributedString(fallback)
+    }
+    if let cache {
+      let digest = AdaptiveGlyphCache.digest(for: imageContent)
+      if let hit = await cache.validatedEntry(matching: imageContent, digest: digest) {
+        if let cachedRun = hit.attributedString {
+          return cachedRun
+        }
+        let glyph: NSAdaptiveImageGlyph
+        if let cachedGlyph = hit.glyph {
+          glyph = cachedGlyph
+        } else {
+          AdaptiveImageGlyphForge.onStage?(.beforeSystemGlyph)
+          guard
+            !Task.isCancelled,
+            let parsed = AdaptiveImageGlyphForge.systemGlyph(imageContent: imageContent)
+          else {
+            return AttributedString(fallback)
+          }
+          glyph = parsed
+        }
+        AdaptiveImageGlyphForge.onStage?(.beforeAttributedStringBridge)
+        guard
+          !Task.isCancelled,
+          let run = AttributedString(adaptiveImageGlyph: glyph)
+        else {
+          return AttributedString(fallback)
+        }
+        await cache.attachParsedArtifacts(
+          glyph: glyph,
+          attributedString: run,
+          for: hit.key,
+          matching: imageContent)
+        return run
+      }
+
+      AdaptiveImageGlyphForge.onStage?(.beforeValidation)
+      guard !Task.isCancelled else { return AttributedString(fallback) }
+      let validation = AdaptiveImageGlyphContentValidator.validate(imageContent)
+      guard validation.isValid else { return AttributedString(fallback) }
+      AdaptiveImageGlyphForge.onStage?(.beforeSystemGlyph)
+      guard
+        !Task.isCancelled,
+        let glyph = AdaptiveImageGlyphForge.systemGlyph(imageContent: imageContent)
+      else {
+        return AttributedString(fallback)
+      }
+      AdaptiveImageGlyphForge.onStage?(.beforeAttributedStringBridge)
+      guard
+        !Task.isCancelled,
+        let run = AttributedString(adaptiveImageGlyph: glyph)
+      else {
+        return AttributedString(fallback)
+      }
+      if let contentIdentifier = validation.contentIdentifier {
+        await cache.storeValidated(
+          imageContent,
+          digest: digest,
+          glyph: glyph,
+          attributedString: run,
+          for: AdaptiveGlyphCache.Key(
+            contentIdentifier: contentIdentifier,
+            accessibilityDescription: validation.accessibilityDescription))
+      }
+      return run
+    }
+
+    guard
       let glyph = await AdaptiveImageGlyphForge.makeGlyph(
         imageContent: imageContent,
-        cache: cache),
+        cache: nil)
+    else {
+      return AttributedString(fallback)
+    }
+    AdaptiveImageGlyphForge.onStage?(.beforeAttributedStringBridge)
+    guard
       !Task.isCancelled,
       let run = AttributedString(adaptiveImageGlyph: glyph)
     else {
@@ -210,15 +286,64 @@ extension AttributedString {
     compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality,
     cache: AdaptiveGlyphCache?
   ) async -> AttributedString {
+    guard !Task.isCancelled else { return AttributedString(fallback) }
+    if let cache {
+      guard
+        let normalizedIdentifier = try? AdaptiveImageGlyphForge.normalizedContentIdentifier(
+          contentIdentifier)
+      else {
+        return AttributedString(fallback)
+      }
+      let normalizedDescription = AdaptiveImageGlyphForge.normalizedAccessibilityDescription(
+        accessibilityDescription)
+      let maximumPixelDimension = AdaptiveImageGlyphForge.normalizedPixelDimension(
+        maximumDimension)
+      let normalizedQuality = AdaptiveImageGlyphForge.normalizedCompressionQuality(
+        compressionQuality)
+      let key = AdaptiveGlyphCache.Key(
+        contentIdentifier: normalizedIdentifier,
+        maximumPixelDimension: maximumPixelDimension,
+        accessibilityDescription: normalizedDescription,
+        compressionQuality: normalizedQuality)
+      if let cachedRun = await cache.attributedString(for: key) {
+        return cachedRun
+      }
+      guard
+        let resolved = await AdaptiveImageGlyphForge.resolvedGlyph(
+          imageData: imageData,
+          normalizedIdentifier: normalizedIdentifier,
+          normalizedDescription: normalizedDescription,
+          maximumPixelDimension: maximumPixelDimension,
+          normalizedQuality: normalizedQuality,
+          key: key,
+          cache: cache)
+      else {
+        return AttributedString(fallback)
+      }
+      AdaptiveImageGlyphForge.onStage?(.beforeAttributedStringBridge)
+      guard
+        !Task.isCancelled,
+        let run = AttributedString(adaptiveImageGlyph: resolved.glyph)
+      else {
+        return AttributedString(fallback)
+      }
+      await cache.attachAttributedString(run, for: key, matching: resolved.imageContent)
+      return run
+    }
+
     guard
-      !Task.isCancelled,
       let glyph = await AdaptiveImageGlyphForge.makeGlyph(
         imageData: imageData,
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
         compressionQuality: compressionQuality,
-        cache: cache),
+        cache: nil)
+    else {
+      return AttributedString(fallback)
+    }
+    AdaptiveImageGlyphForge.onStage?(.beforeAttributedStringBridge)
+    guard
       !Task.isCancelled,
       let run = AttributedString(adaptiveImageGlyph: glyph)
     else {
