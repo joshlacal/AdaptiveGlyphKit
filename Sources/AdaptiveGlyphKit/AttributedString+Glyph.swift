@@ -123,11 +123,20 @@ extension AttributedString {
   /// - Parameters:
   ///   - imageData: Any image data decodable by ImageIO.
   ///   - contentIdentifier: A stable, unique identifier (the glyph cache key).
-  ///   - accessibilityDescription: Accessibility text for the glyph.
-  ///   - fallback: Text to render if a glyph can't be produced.
+  ///   - accessibilityDescription: Explicit accessibility text for the glyph.
+  ///     When `nil` or whitespace-only (and `isDecorative` is `false`), the
+  ///     trimmed `fallback` text is used as the VoiceOver label.
+  ///   - isDecorative: Pass `true` to intentionally omit TIFF `ImageDescription`
+  ///     and create an unlabeled decorative inline glyph. Defaults to `false`.
+  ///   - fallback: Text to render if a glyph can't be produced, and the default
+  ///     VoiceOver label when `accessibilityDescription` is omitted and
+  ///     `isDecorative` is `false`.
   ///   - maximumDimension: Longer-edge pixel cap for the source image.
   ///   - compressionQuality: Lossy HEIC compression quality (`0.0...1.0`),
   ///     defaulting to ``AdaptiveImageGlyphForge/defaultCompressionQuality``.
+  ///   - identifierPolicy: Controls how TIFF `DocumentName` is derived from
+  ///     `contentIdentifier`, defaulting to
+  ///     ``AdaptiveImageGlyphForge/IdentifierPolicy/descriptionScoped``.
   @available(
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
@@ -136,17 +145,24 @@ extension AttributedString {
     from imageData: Data,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
+    isDecorative: Bool = false,
     fallback: String,
     maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension,
-    compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality
+    compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality,
+    identifierPolicy: AdaptiveImageGlyphForge.IdentifierPolicy = .descriptionScoped
   ) -> AttributedString {
+    let effectiveDescription = resolvedAccessibilityDescription(
+      explicit: accessibilityDescription,
+      fallback: fallback,
+      isDecorative: isDecorative)
     guard
       let glyph = AdaptiveImageGlyphForge.makeGlyph(
         imageData: imageData,
         contentIdentifier: contentIdentifier,
-        accessibilityDescription: accessibilityDescription,
+        accessibilityDescription: effectiveDescription,
         maximumDimension: maximumDimension,
-        compressionQuality: compressionQuality),
+        compressionQuality: compressionQuality,
+        identifierPolicy: identifierPolicy),
       let run = AttributedString(adaptiveImageGlyph: glyph)
     else {
       return AttributedString(fallback)
@@ -189,11 +205,20 @@ extension AttributedString {
   /// - Parameters:
   ///   - imageData: Any image data decodable by ImageIO.
   ///   - contentIdentifier: A stable, unique identifier (the glyph cache key).
-  ///   - accessibilityDescription: Accessibility text for the glyph.
-  ///   - fallback: Text to render if a glyph can't be produced or the task is cancelled.
+  ///   - accessibilityDescription: Explicit accessibility text for the glyph.
+  ///     When `nil` or whitespace-only (and `isDecorative` is `false`), the
+  ///     trimmed `fallback` text is used as the VoiceOver label.
+  ///   - isDecorative: Pass `true` to intentionally omit TIFF `ImageDescription`
+  ///     and create an unlabeled decorative inline glyph. Defaults to `false`.
+  ///   - fallback: Text to render if a glyph can't be produced or the task is
+  ///     cancelled, and the default VoiceOver label when
+  ///     `accessibilityDescription` is omitted and `isDecorative` is `false`.
   ///   - maximumDimension: Longer-edge pixel cap for the source image.
   ///   - compressionQuality: Lossy HEIC compression quality (`0.0...1.0`),
   ///     defaulting to ``AdaptiveImageGlyphForge/defaultCompressionQuality``.
+  ///   - identifierPolicy: Controls how TIFF `DocumentName` is derived from
+  ///     `contentIdentifier`, defaulting to
+  ///     ``AdaptiveImageGlyphForge/IdentifierPolicy/descriptionScoped``.
   ///   - cache: Optional ``AdaptiveGlyphCache`` for bounded LRU caching and
   ///     in-flight deduplication. Pass `cache: nil` to run asynchronously
   ///     without caching.
@@ -205,19 +230,26 @@ extension AttributedString {
     from imageData: Data,
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
+    isDecorative: Bool = false,
     fallback: String,
     maximumDimension: CGFloat = AdaptiveImageGlyphForge.defaultMaximumDimension,
     compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality,
+    identifierPolicy: AdaptiveImageGlyphForge.IdentifierPolicy = .descriptionScoped,
     cache: AdaptiveGlyphCache?
   ) async -> AttributedString {
+    let effectiveDescription = resolvedAccessibilityDescription(
+      explicit: accessibilityDescription,
+      fallback: fallback,
+      isDecorative: isDecorative)
     guard
       !Task.isCancelled,
       let glyph = await AdaptiveImageGlyphForge.makeGlyph(
         imageData: imageData,
         contentIdentifier: contentIdentifier,
-        accessibilityDescription: accessibilityDescription,
+        accessibilityDescription: effectiveDescription,
         maximumDimension: maximumDimension,
         compressionQuality: compressionQuality,
+        identifierPolicy: identifierPolicy,
         cache: cache),
       !Task.isCancelled,
       let run = AttributedString(adaptiveImageGlyph: glyph)
@@ -225,5 +257,15 @@ extension AttributedString {
       return AttributedString(fallback)
     }
     return run
+  }
+
+  private static func resolvedAccessibilityDescription(
+    explicit: String?,
+    fallback: String,
+    isDecorative: Bool
+  ) -> String? {
+    guard !isDecorative else { return nil }
+    return AdaptiveImageGlyphForge.normalizedAccessibilityDescription(explicit)
+      ?? AdaptiveImageGlyphForge.normalizedAccessibilityDescription(fallback)
   }
 }

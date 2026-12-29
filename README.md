@@ -124,28 +124,45 @@ CoreGraphics resizing only when the source exceeds the selected bound.
 
 ## Accessibility
 
-Provide a description when the inline object needs an accessible label:
+`AttributedString.adaptiveImageGlyph(from:...)` defaults the glyph's VoiceOver
+label to the trimmed `fallback` text when `accessibilityDescription` is omitted
+or blank:
 
 ```swift
 let labeledGlyph = AttributedString.adaptiveImageGlyph(
   from: pngData,
   contentIdentifier: stableID,
-  accessibilityDescription: "A round blue cat",
   fallback: ":blobcat:")
 ```
 
-Omitting `accessibilityDescription` produces an unlabeled inline object. The
-`contentIdentifier` is a stable cache key; it is not accessibility text.
+Provide an explicit `accessibilityDescription` when you want VoiceOver to speak
+something more descriptive than `fallback`, or pass `isDecorative: true` to
+intentionally omit TIFF `ImageDescription` and produce an unlabeled inline
+glyph (while still keeping `fallback` for error or cancellation recovery):
 
-`NSAdaptiveImageGlyph` treats `contentIdentifier` as a process-wide identity
-key and may reuse cached metadata (including `contentDescription`) when
-multiple `NSAdaptiveImageGlyph` instances are constructed for the same
-`contentIdentifier` in one process, even if the underlying HEIC bytes carry
-different TIFF `ImageDescription` values. Use a distinct `contentIdentifier`
-whenever two glyphs need different accessibility descriptions in the same
-process. `AdaptiveGlyphCache` still includes normalized `accessibilityDescription` and
-`compressionQuality` in its cache key so forged HEIC bytes with distinct
-descriptions or compression qualities never collide in memory.
+```swift
+let decorativeGlyph = AttributedString.adaptiveImageGlyph(
+  from: pngData,
+  contentIdentifier: stableID,
+  isDecorative: true,
+  fallback: ":blobcat:")
+```
+
+The `contentIdentifier` is a stable logical cache key; it is not accessibility
+text. Because `NSAdaptiveImageGlyph` interns metadata (including
+`contentDescription`) process-wide by `contentIdentifier`,
+`AdaptiveImageGlyphForge` defaults to
+`IdentifierPolicy.descriptionScoped`: when a non-empty accessibility
+description is present, the encoded TIFF `DocumentName` appends a deterministic
+SHA-256 digest of the normalized description rather than embedding raw alt text.
+This ensures updated or distinct descriptions for the same logical identifier
+render accurately in the same process without manual hashing in downstream
+callers. Pass `identifierPolicy: .exact` only when you need the verbatim
+`contentIdentifier` written into TIFF `DocumentName` and accept process-wide
+interning semantics. `AdaptiveGlyphCache` keys forged entries by normalized
+`contentIdentifier`, dimension, `accessibilityDescription`,
+`compressionQuality`, and `identifierPolicy` so distinct variants never collide
+in memory.
 
 ## Lower-level API
 
@@ -166,7 +183,8 @@ var text = AttributedString("hello :blobcat: world")
 if let range = text.range(of: ":blobcat:"),
    let glyph = AdaptiveImageGlyphForge.makeGlyph(
      imageData: pngData,
-     contentIdentifier: stableID),
+     contentIdentifier: stableID,
+     accessibilityDescription: "A round blue cat"),
    let run = AttributedString(adaptiveImageGlyph: glyph) {
   text.replaceSubrange(range, with: run)
 }

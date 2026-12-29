@@ -1,4 +1,5 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
@@ -43,6 +44,28 @@ public enum GlyphForgeError: Error, Equatable, Sendable {
 /// rendering callbacks.
 public enum AdaptiveImageGlyphForge {
 
+  /// Controls how forged TIFF `DocumentName` (`NSAdaptiveImageGlyph.contentIdentifier`)
+  /// values are derived from a caller-supplied `contentIdentifier`.
+  public enum IdentifierPolicy: Hashable, Sendable {
+    /// Scopes the encoded TIFF `DocumentName` to the normalized accessibility
+    /// description using a deterministic SHA-256 digest suffix.
+    ///
+    /// `NSAdaptiveImageGlyph` interns metadata (including `contentDescription`)
+    /// process-wide by `contentIdentifier`. Scoping the encoded identifier by
+    /// description prevents stale descriptions from being reused across glyphs
+    /// that share a logical identifier, without embedding raw alt text in the
+    /// identifier. Unlabeled glyphs (`accessibilityDescription == nil`) keep
+    /// the trimmed base identifier.
+    case descriptionScoped
+
+    /// Writes the trimmed `contentIdentifier` verbatim into TIFF `DocumentName`.
+    ///
+    /// Select this policy only when you need to inspect or serialize the exact
+    /// `contentIdentifier` string in forged bytes and accept process-wide
+    /// description interning semantics.
+    case exact
+  }
+
   /// Default maximum pixel dimension for the longer edge of forged glyph content.
   /// Adaptive image glyphs render at text size, so a modest cap keeps memory and
   /// CPU bounded for large or remote source images.
@@ -65,7 +88,12 @@ public enum AdaptiveImageGlyphForge {
   /// without upscaling. The longer-edge default is 512 pixels, and every caller
   /// value is hard-clamped to the shared 1,024-pixel forge ceiling. Compression
   /// quality defaults to ``defaultCompressionQuality`` and is clamped to
-  /// `0.0...1.0`. This synchronous source-image API is compile-time unavailable
+  /// `0.0...1.0`. By default (`identifierPolicy == .descriptionScoped`), the
+  /// encoded TIFF `DocumentName` is isolated by normalized
+  /// `accessibilityDescription` using a deterministic SHA-256 digest so
+  /// `NSAdaptiveImageGlyph` does not reuse stale descriptions process-wide.
+  /// Pass ``IdentifierPolicy/exact`` to write the trimmed `contentIdentifier`
+  /// verbatim. This synchronous source-image API is compile-time unavailable
   /// on watchOS.
   ///
   /// - Throws: ``GlyphForgeError/invalidContentIdentifier``,
@@ -81,13 +109,18 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    compressionQuality: CGFloat = defaultCompressionQuality
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped
   ) throws -> Data {
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    let encodedIdentifier = encodedContentIdentifier(
+      normalizedIdentifier: normalizedIdentifier,
+      normalizedDescription: normalizedDescription,
+      identifierPolicy: identifierPolicy)
     return try encodeImageContent(
       imageData: imageData,
-      contentIdentifier: normalizedIdentifier,
+      contentIdentifier: encodedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: normalizedPixelDimension(maximumDimension),
       compressionQuality: compressionQuality,
@@ -105,8 +138,9 @@ public enum AdaptiveImageGlyphForge {
   /// into this `async` overload without shadowing synchronous calls inside
   /// `async` contexts. When `cache` is provided, validated bytes are cached by
   /// normalized `contentIdentifier`, normalized pixel dimension, normalized
-  /// `accessibilityDescription`, and normalized `compressionQuality`, and
-  /// concurrent requests for the same key are coalesced.
+  /// `accessibilityDescription`, normalized `compressionQuality`, and
+  /// `identifierPolicy`, and concurrent requests for the same key are
+  /// coalesced.
   ///
   /// This source-image API is compile-time unavailable on watchOS.
   ///
@@ -124,11 +158,16 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
     compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped,
     cache: AdaptiveGlyphCache?
   ) async throws -> Data {
     try Task.checkCancellation()
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    let encodedIdentifier = encodedContentIdentifier(
+      normalizedIdentifier: normalizedIdentifier,
+      normalizedDescription: normalizedDescription,
+      identifierPolicy: identifierPolicy)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
     let normalizedQuality = normalizedCompressionQuality(compressionQuality)
     if let cache {
@@ -136,11 +175,12 @@ public enum AdaptiveImageGlyphForge {
         contentIdentifier: normalizedIdentifier,
         maximumPixelDimension: maximumPixelDimension,
         accessibilityDescription: normalizedDescription,
-        compressionQuality: normalizedQuality)
+        compressionQuality: normalizedQuality,
+        identifierPolicy: identifierPolicy)
       return try await cache.cachedOrProduce(for: key, validateResult: false) {
         try encodeImageContent(
           imageData: imageData,
-          contentIdentifier: normalizedIdentifier,
+          contentIdentifier: encodedIdentifier,
           accessibilityDescription: normalizedDescription,
           maximumPixelDimension: maximumPixelDimension,
           compressionQuality: normalizedQuality,
@@ -149,7 +189,7 @@ public enum AdaptiveImageGlyphForge {
     }
     return try encodeImageContent(
       imageData: imageData,
-      contentIdentifier: normalizedIdentifier,
+      contentIdentifier: encodedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: maximumPixelDimension,
       compressionQuality: normalizedQuality,
@@ -162,7 +202,9 @@ public enum AdaptiveImageGlyphForge {
   /// the requested bound, it uses CoreGraphics to resize it. The longer-edge
   /// default is 512 pixels, and every caller value is hard-clamped to the shared
   /// 1,024-pixel forge ceiling. Compression quality defaults to
-  /// ``defaultCompressionQuality`` and is clamped to `0.0...1.0`. This
+  /// ``defaultCompressionQuality`` and is clamped to `0.0...1.0`. By default
+  /// (`identifierPolicy == .descriptionScoped`), the encoded TIFF
+  /// `DocumentName` is isolated by normalized `accessibilityDescription`. This
   /// synchronous source-image API is compile-time unavailable on watchOS.
   ///
   /// - Throws: ``GlyphForgeError/invalidContentIdentifier``,
@@ -177,13 +219,18 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    compressionQuality: CGFloat = defaultCompressionQuality
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped
   ) throws -> Data {
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    let encodedIdentifier = encodedContentIdentifier(
+      normalizedIdentifier: normalizedIdentifier,
+      normalizedDescription: normalizedDescription,
+      identifierPolicy: identifierPolicy)
     return try encodeImageContent(
       cgImage: cgImage,
-      contentIdentifier: normalizedIdentifier,
+      contentIdentifier: encodedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: normalizedPixelDimension(maximumDimension),
       compressionQuality: compressionQuality,
@@ -200,9 +247,9 @@ public enum AdaptiveImageGlyphForge {
   /// ``AdaptiveGlyphCache`` or `nil`) to opt into this `async` overload without
   /// shadowing synchronous calls inside `async` contexts. When `cache` is
   /// provided, validated bytes are cached by normalized `contentIdentifier`,
-  /// normalized pixel dimension, normalized `accessibilityDescription`, and
-  /// normalized `compressionQuality`, and concurrent requests for the same key
-  /// are coalesced.
+  /// normalized pixel dimension, normalized `accessibilityDescription`,
+  /// normalized `compressionQuality`, and `identifierPolicy`, and concurrent
+  /// requests for the same key are coalesced.
   ///
   /// This source-image API is compile-time unavailable on watchOS.
   ///
@@ -219,11 +266,16 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
     compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped,
     cache: AdaptiveGlyphCache?
   ) async throws -> Data {
     try Task.checkCancellation()
     let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
     let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    let encodedIdentifier = encodedContentIdentifier(
+      normalizedIdentifier: normalizedIdentifier,
+      normalizedDescription: normalizedDescription,
+      identifierPolicy: identifierPolicy)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
     let normalizedQuality = normalizedCompressionQuality(compressionQuality)
     if let cache {
@@ -231,11 +283,12 @@ public enum AdaptiveImageGlyphForge {
         contentIdentifier: normalizedIdentifier,
         maximumPixelDimension: maximumPixelDimension,
         accessibilityDescription: normalizedDescription,
-        compressionQuality: normalizedQuality)
+        compressionQuality: normalizedQuality,
+        identifierPolicy: identifierPolicy)
       return try await cache.cachedOrProduce(for: key, validateResult: false) {
         try encodeImageContent(
           cgImage: cgImage,
-          contentIdentifier: normalizedIdentifier,
+          contentIdentifier: encodedIdentifier,
           accessibilityDescription: normalizedDescription,
           maximumPixelDimension: maximumPixelDimension,
           compressionQuality: normalizedQuality,
@@ -244,7 +297,7 @@ public enum AdaptiveImageGlyphForge {
     }
     return try encodeImageContent(
       cgImage: cgImage,
-      contentIdentifier: normalizedIdentifier,
+      contentIdentifier: encodedIdentifier,
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: maximumPixelDimension,
       compressionQuality: normalizedQuality,
@@ -269,7 +322,8 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    compressionQuality: CGFloat = defaultCompressionQuality
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped
   ) -> NSAdaptiveImageGlyph? {
     guard
       let content = try? makeImageContent(
@@ -277,7 +331,8 @@ public enum AdaptiveImageGlyphForge {
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
-        compressionQuality: compressionQuality)
+        compressionQuality: compressionQuality,
+        identifierPolicy: identifierPolicy)
     else { return nil }
     return systemGlyph(imageContent: content)
   }
@@ -300,6 +355,7 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
     compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped,
     cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
@@ -310,6 +366,7 @@ public enum AdaptiveImageGlyphForge {
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
         compressionQuality: compressionQuality,
+        identifierPolicy: identifierPolicy,
         cache: cache)
     else {
       return nil
@@ -335,7 +392,8 @@ public enum AdaptiveImageGlyphForge {
     contentIdentifier: String,
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
-    compressionQuality: CGFloat = defaultCompressionQuality
+    compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped
   ) -> NSAdaptiveImageGlyph? {
     guard
       let content = try? makeImageContent(
@@ -343,7 +401,8 @@ public enum AdaptiveImageGlyphForge {
         contentIdentifier: contentIdentifier,
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
-        compressionQuality: compressionQuality)
+        compressionQuality: compressionQuality,
+        identifierPolicy: identifierPolicy)
     else { return nil }
     return systemGlyph(imageContent: content)
   }
@@ -365,6 +424,7 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String? = nil,
     maximumDimension: CGFloat = defaultMaximumDimension,
     compressionQuality: CGFloat = defaultCompressionQuality,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped,
     cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
@@ -375,6 +435,7 @@ public enum AdaptiveImageGlyphForge {
         accessibilityDescription: accessibilityDescription,
         maximumDimension: maximumDimension,
         compressionQuality: compressionQuality,
+        identifierPolicy: identifierPolicy,
         cache: cache)
     else {
       return nil
@@ -460,6 +521,56 @@ public enum AdaptiveImageGlyphForge {
   }
 
   // MARK: Encoding policy
+
+  /// Returns the TIFF `DocumentName` identifier that `AdaptiveImageGlyphForge`
+  /// encodes for the given `contentIdentifier`, `accessibilityDescription`, and
+  /// `identifierPolicy`.
+  ///
+  /// Available on every supported platform, including watchOS, so consumers can
+  /// predict or look up description-scoped identifiers consistently.
+  ///
+  /// - Throws: ``GlyphForgeError/invalidContentIdentifier`` when
+  ///   `contentIdentifier` is empty or whitespace-only.
+  public static func resolvedContentIdentifier(
+    for contentIdentifier: String,
+    accessibilityDescription: String? = nil,
+    identifierPolicy: IdentifierPolicy = .descriptionScoped
+  ) throws -> String {
+    let normalizedIdentifier = try normalizedContentIdentifier(contentIdentifier)
+    let normalizedDescription = normalizedAccessibilityDescription(accessibilityDescription)
+    return encodedContentIdentifier(
+      normalizedIdentifier: normalizedIdentifier,
+      normalizedDescription: normalizedDescription,
+      identifierPolicy: identifierPolicy)
+  }
+
+  static func encodedContentIdentifier(
+    normalizedIdentifier: String,
+    normalizedDescription: String?,
+    identifierPolicy: IdentifierPolicy
+  ) -> String {
+    switch identifierPolicy {
+    case .exact:
+      return normalizedIdentifier
+    case .descriptionScoped:
+      guard let normalizedDescription else {
+        return normalizedIdentifier
+      }
+      return "\(normalizedIdentifier)#desc=\(sha256Hex(normalizedDescription))"
+    }
+  }
+
+  private static func sha256Hex(_ string: String) -> String {
+    let digest = SHA256.hash(data: Data(string.utf8))
+    let hexDigits: [UInt8] = Array("0123456789abcdef".utf8)
+    var bytes: [UInt8] = []
+    bytes.reserveCapacity(SHA256.Digest.byteCount * 2)
+    for byte in digest {
+      bytes.append(hexDigits[Int(byte >> 4)])
+      bytes.append(hexDigits[Int(byte & 0x0F)])
+    }
+    return String(decoding: bytes, as: UTF8.self)
+  }
 
   static func normalizedContentIdentifier(_ contentIdentifier: String) throws -> String {
     let trimmed = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)

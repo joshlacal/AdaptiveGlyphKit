@@ -13,7 +13,10 @@
         contentIdentifier: "adaptiveglyphkit.runtime-smoke",
         accessibilityDescription: "Runtime smoke")
       let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: content))
-      #expect(glyph.contentIdentifier == "adaptiveglyphkit.runtime-smoke")
+      let expectedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: "adaptiveglyphkit.runtime-smoke",
+        accessibilityDescription: "Runtime smoke")
+      #expect(glyph.contentIdentifier == expectedID)
       #expect(glyph.contentDescription == "Runtime smoke")
       let run = try #require(AttributedString(adaptiveImageGlyph: glyph))
       #expect(String(run.characters) == "\u{FFFC}")
