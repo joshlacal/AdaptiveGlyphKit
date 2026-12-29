@@ -6,7 +6,7 @@ import Synchronization
 /// Swift's cooperative thread pool without blocking any cooperative thread.
 actor GlyphWorkerPool {
 
-  private final class CancellationFlag: Sendable {
+  fileprivate final class CancellationFlag: Sendable {
     private let state = Mutex(false)
 
     var isCancelled: Bool {
@@ -43,7 +43,7 @@ actor GlyphWorkerPool {
     let cancel: @Sendable () -> Void
   }
 
-  nonisolated(unsafe) private static let queueKey = DispatchSpecificKey<Bool>()
+  private static let queueKey = DispatchSpecificKey<Bool>()
 
   /// Shared bounded worker pool used by async `AdaptiveImageGlyphForge` and
   /// `AdaptiveGlyphCache` operations.
