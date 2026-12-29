@@ -2,12 +2,16 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-29
+
+- Add `async` forging, consumption, and `AttributedString` glyph APIs backed by the bounded LRU actor `AdaptiveGlyphCache` with in-flight request deduplication and cancellation checkpoints.
+- Enforce pre-decode source image header bounds, disable ImageIO source caching, normalize EXIF orientation during `Data` forging, and harden glyph color space, metadata, and dimension validation policies.
+- Optimize `CGContext` pixel layout, buffer handling, HEIC compression quality, and direct `systemGlyph` routing after `makeImageContent`.
+- Preserve Xcode 16.0 / Swift 6.0 strict concurrency compatibility across the test suite (`AsyncGlyphForgeTests`).
 - Publish DocC documentation to GitHub Pages.
-- Dual-license the package under MIT OR Apache-2.0.
-- Refresh installation and source licensing documentation.
+- Dual-license the package under MIT OR Apache-2.0 and refresh installation and source licensing documentation.
 - Render bridged glyph test at the baseline 40 pt size.
-- Build supported platforms against bundled SDKs and bound hung test hosts in CI.
-- Validate and preview proposed release notes from `CHANGELOG.md` in the release workflow.
+- Adopt toolchain-native `swift format` linting, optional pre-commit hook, hardened clean-consumer and manifest verification, bundled-SDK parallel platform CI lanes with hung-host bounds, and read-only `CHANGELOG.md` release-notes validation.
 
 ## 0.1.0 - 2026-07-16
 
