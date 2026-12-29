@@ -221,13 +221,13 @@ swift format format --in-place --configuration .swift-format Package.swift Sourc
 
 ### Optional pre-commit hook
 
-An optional `.githooks/pre-commit` script is provided to run `Scripts/lint-swift-format.sh --staged` on staged Swift index content before each commit. Install or safely chain it with your existing hooks without overwriting `core.hooksPath`:
+An optional `.githooks/pre-commit` script is provided to run `Scripts/lint-swift-format.sh --staged` on staged Swift index content before each commit. Install the repository-local hook when no hook is currently configured:
 
 ```bash
 bash Scripts/install-hooks.sh
 ```
 
-The installer detects any existing `core.hooksPath` or local `.git/hooks/pre-commit` hook, chains `.githooks/pre-commit` without overwriting it, and is safe to run multiple times.
+The installer only writes `.git/hooks/pre-commit` when `core.hooksPath` is unset and no repository-local `pre-commit` hook exists (repeated runs after automatic installation are idempotent). If `core.hooksPath` is configured or a repository-local `pre-commit` hook already exists, the installer leaves existing hooks, their permissions, and Git configuration untouched and prints manual chaining instructions.
 
 ## License
 
