@@ -2,12 +2,14 @@
 
 ## Unreleased
 
+## 0.2.0 - 2026-12-29
+
 - Publish DocC documentation to GitHub Pages.
 - Dual-license the package under MIT OR Apache-2.0.
 - Refresh installation and source licensing documentation.
 - Render bridged glyph test at the baseline 40 pt size.
 - Build supported platforms against bundled SDKs and bound hung test hosts in CI.
-- Validate and preview proposed release notes from `CHANGELOG.md` in the release workflow.
+- Validate, preview, and publish GitHub Release notes from `CHANGELOG.md` in the release workflow.
 
 ## 0.1.0 - 2026-07-16
 
