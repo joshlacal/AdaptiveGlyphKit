@@ -515,8 +515,12 @@ struct AsyncGlyphForgeTests {
       }
       task.cancel()
 
-      await #expect(throws: CancellationError.self) {
+      do {
         _ = try await task.value
+        Issue.record("Expected CancellationError")
+      } catch is CancellationError {
+      } catch {
+        Issue.record("Unexpected error: \(error)")
       }
       #expect(recorder.snapshot().stages.isEmpty)
     }
@@ -545,8 +549,12 @@ struct AsyncGlyphForgeTests {
       taskBox.set(task)
       readyContinuation.finish()
 
-      await #expect(throws: CancellationError.self) {
+      do {
         _ = try await task.value
+        Issue.record("Expected CancellationError")
+      } catch is CancellationError {
+      } catch {
+        Issue.record("Unexpected error: \(error)")
       }
 
       let stages = recorder.snapshot().stages
@@ -898,17 +906,25 @@ struct AsyncGlyphForgeTests {
       let cache = AdaptiveGlyphCache()
 
       for blank in ["", " ", "\t\n  "] {
-        await #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+        do {
           _ = try await AdaptiveImageGlyphForge.makeImageContent(
             imageData: png,
             contentIdentifier: blank,
             cache: cache)
+          Issue.record("Expected GlyphForgeError.invalidContentIdentifier")
+        } catch GlyphForgeError.invalidContentIdentifier {
+        } catch {
+          Issue.record("Unexpected error: \(error)")
         }
-        await #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+        do {
           _ = try await AdaptiveImageGlyphForge.makeImageContent(
             cgImage: cgImage,
             contentIdentifier: blank,
             cache: cache)
+          Issue.record("Expected GlyphForgeError.invalidContentIdentifier")
+        } catch GlyphForgeError.invalidContentIdentifier {
+        } catch {
+          Issue.record("Unexpected error: \(error)")
         }
         #expect(
           await AdaptiveImageGlyphForge.makeGlyph(
@@ -928,11 +944,15 @@ struct AsyncGlyphForgeTests {
         #expect(String(fallback.characters) == ":fallback:")
       }
 
-      await #expect(throws: GlyphForgeError.invalidContentIdentifier) {
+      do {
         _ = try await AdaptiveImageGlyphForge.makeImageContent(
           imageData: Data([0x00, 0x01, 0x02, 0x03]),
           contentIdentifier: "   ",
           cache: cache)
+        Issue.record("Expected GlyphForgeError.invalidContentIdentifier")
+      } catch GlyphForgeError.invalidContentIdentifier {
+      } catch {
+        Issue.record("Unexpected error: \(error)")
       }
       #expect(await cache.count == 0)
     }

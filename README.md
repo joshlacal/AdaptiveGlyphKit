@@ -22,13 +22,13 @@ API reference (DocC): <https://joshlacal.github.io/AdaptiveGlyphKit/>. Build it 
 
 ## Installation
 
-Use Swift 6 or later. To install the 0.1 release line, add this dependency to your Swift package:
+Use Swift 6 or later. To install the 0.2 release line, add this dependency to your Swift package:
 
 ```swift
 dependencies: [
   .package(
     url: "https://github.com/joshlacal/AdaptiveGlyphKit.git",
-    .upToNextMinor(from: "0.1.0")),
+    .upToNextMinor(from: "0.2.0")),
 ]
 ```
 
