@@ -104,7 +104,7 @@ public actor AdaptiveGlyphCache {
 
   private struct CacheNode {
     var data: Data
-    var digest: SHA256.Digest
+    var digest: ContentDigest
     var glyph: NSAdaptiveImageGlyph?
     var attributedString: AttributedString?
     var previous: Key?
@@ -119,6 +119,10 @@ public actor AdaptiveGlyphCache {
     var isInvalidated: Bool
   }
 
+  struct ContentDigest: Hashable, Sendable {
+    let bytes: Data
+  }
+
   struct GlyphEntryHit: Sendable {
     let data: Data
     let glyph: NSAdaptiveImageGlyph
@@ -131,7 +135,7 @@ public actor AdaptiveGlyphCache {
   }
 
   private var nodes: [Key: CacheNode] = [:]
-  private var keysByDigest: [SHA256.Digest: [Key]] = [:]
+  private var keysByDigest: [ContentDigest: [Key]] = [:]
   private var head: Key?
   private var tail: Key?
 
@@ -264,8 +268,8 @@ public actor AdaptiveGlyphCache {
 
   // MARK: Internal
 
-  static func digest(for data: Data) -> SHA256.Digest {
-    SHA256.hash(data: data)
+  static func digest(for data: Data) -> ContentDigest {
+    ContentDigest(bytes: Data(SHA256.hash(data: data)))
   }
 
   func glyph(for key: Key) -> NSAdaptiveImageGlyph? {
@@ -290,7 +294,7 @@ public actor AdaptiveGlyphCache {
 
   func validatedEntry(
     matching imageContent: Data,
-    digest: SHA256.Digest
+    digest: ContentDigest
   ) -> ValidatedEntryHit? {
     guard let candidateKeys = keysByDigest[digest] else { return nil }
     var bestKey: Key?
@@ -371,7 +375,7 @@ public actor AdaptiveGlyphCache {
   @discardableResult
   func storeValidated(
     _ imageContent: Data,
-    digest: SHA256.Digest? = nil,
+    digest: ContentDigest? = nil,
     glyph: NSAdaptiveImageGlyph? = nil,
     attributedString: AttributedString? = nil,
     for key: Key
@@ -388,7 +392,7 @@ public actor AdaptiveGlyphCache {
   @discardableResult
   private func storeValidatedEntry(
     _ imageContent: Data,
-    digest: SHA256.Digest? = nil,
+    digest: ContentDigest? = nil,
     glyph: NSAdaptiveImageGlyph? = nil,
     attributedString: AttributedString? = nil,
     for key: Key
@@ -564,11 +568,11 @@ public actor AdaptiveGlyphCache {
 
   // MARK: Private — LRU storage
 
-  private func addDigestIndex(key: Key, digest: SHA256.Digest) {
+  private func addDigestIndex(key: Key, digest: ContentDigest) {
     keysByDigest[digest, default: []].append(key)
   }
 
-  private func removeDigestIndex(key: Key, digest: SHA256.Digest) {
+  private func removeDigestIndex(key: Key, digest: ContentDigest) {
     guard var keys = keysByDigest[digest] else { return }
     if let index = keys.firstIndex(of: key) {
       keys.remove(at: index)
@@ -583,7 +587,7 @@ public actor AdaptiveGlyphCache {
   private func insertAtHead(
     key: Key,
     data: Data,
-    digest: SHA256.Digest,
+    digest: ContentDigest,
     glyph: NSAdaptiveImageGlyph?,
     attributedString: AttributedString?
   ) {
