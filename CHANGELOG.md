@@ -4,6 +4,10 @@
 
 - Publish GitHub Releases from `CHANGELOG.md` notes in a tag-gated `publish-release` job in the release workflow.
 
+## 0.2.1 - 2026-12-29
+
+- Fix `.github/workflows/release.yml` `minimum-toolchain` watchOS 11.0 runtime setup on Xcode 16.0 (`16A242d`) by dropping the unsupported `-buildVersion` flag from `xcodebuild -downloadPlatform watchOS` and checking for an already-available runtime first.
+
 ## 0.2.0 - 2026-12-29
 
 - Add `async` forging, consumption, and `AttributedString` glyph APIs backed by the bounded LRU actor `AdaptiveGlyphCache` with in-flight request deduplication and cancellation checkpoints.
