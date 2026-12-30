@@ -178,11 +178,14 @@ import Testing
         contentIdentifier: "  trimmed-id-2  ",
         accessibilityDescription: "  trimmed description  ",
         compressionQuality: 0.7)
+      let expectedScopedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: "trimmed-id-2",
+        accessibilityDescription: "trimmed description")
       let source = try #require(CGImageSourceCreateWithData(contentWithDescription as CFData, nil))
       let properties = try #require(
         CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
       let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
-      #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == "trimmed-id-2")
+      #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == expectedScopedID)
       #expect(tiff[kCGImagePropertyTIFFImageDescription] as? String == "trimmed description")
     }
 

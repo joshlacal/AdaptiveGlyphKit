@@ -38,11 +38,12 @@ struct AttributedStringGlyphTests {
     }
 
     private func extractGlyph(from attributed: AttributedString) throws -> NSAdaptiveImageGlyph {
-      let run = try #require(attributed.runs.first)
-      #if canImport(UIKit)
-        return try #require(run.uiKit.adaptiveImageGlyph)
-      #elseif canImport(AppKit)
-        return try #require(run.appKit.adaptiveImageGlyph)
+      #if canImport(UIKit) || canImport(AppKit)
+        let bridged = NSAttributedString(attributed)
+        try #require(bridged.length > 0)
+        return try #require(
+          bridged.attribute(.adaptiveImageGlyph, at: 0, effectiveRange: nil)
+            as? NSAdaptiveImageGlyph)
       #else
         Issue.record("Unsupported platform for AttributedString glyph bridging")
         throw GlyphForgeError.encodingFailed
