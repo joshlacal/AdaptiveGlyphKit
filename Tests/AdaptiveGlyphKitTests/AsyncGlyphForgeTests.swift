@@ -266,8 +266,12 @@ struct AsyncGlyphForgeTests {
     }
 
     queuedJob.cancel()
-    await #expect(throws: CancellationError.self) {
+    do {
       _ = try await queuedJob.value
+      Issue.record("Expected CancellationError")
+    } catch is CancellationError {
+    } catch {
+      Issue.record("Unexpected error: \(error)")
     }
 
     releaseSemaphore.signal()

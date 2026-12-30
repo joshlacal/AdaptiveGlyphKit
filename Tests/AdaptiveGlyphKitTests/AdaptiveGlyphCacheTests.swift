@@ -698,11 +698,19 @@ struct AdaptiveGlyphCacheTests {
   }
 
   @Test("clamps non-positive maxConcurrentProductions to 1 and bounds default")
-  func clampsMaxConcurrentProductions() {
+  func clampsMaxConcurrentProductions() async {
+    let zeroCache = AdaptiveGlyphCache(maxConcurrentProductions: 0)
+    let negativeCache = AdaptiveGlyphCache(maxConcurrentProductions: -4)
+    let explicitCache = AdaptiveGlyphCache(maxConcurrentProductions: 2)
+
+    let clampedZero = await zeroCache.maxConcurrentProductions
+    let clampedNegative = await negativeCache.maxConcurrentProductions
+    let explicit = await explicitCache.maxConcurrentProductions
+
     #expect((3...4).contains(AdaptiveGlyphCache.defaultMaxConcurrentProductions))
-    #expect(AdaptiveGlyphCache(maxConcurrentProductions: 0).maxConcurrentProductions == 1)
-    #expect(AdaptiveGlyphCache(maxConcurrentProductions: -4).maxConcurrentProductions == 1)
-    #expect(AdaptiveGlyphCache(maxConcurrentProductions: 2).maxConcurrentProductions == 2)
+    #expect(clampedZero == 1)
+    #expect(clampedNegative == 1)
+    #expect(explicit == 2)
   }
 
   @Test("burst of distinct misses never exceeds maxConcurrentProductions")
