@@ -7,9 +7,6 @@ updates:
     groups:
       github-actions:
         update-types:
+          - "major"
           - "minor"
           - "patch"
-  - package-ecosystem: "swift"
-    directory: "/"
-    schedule:
-      interval: "weekly"
