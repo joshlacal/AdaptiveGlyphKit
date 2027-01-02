@@ -283,6 +283,22 @@ struct AdaptiveGlyphCacheTests {
     #expect(keyZeroQuality == keyUnderZeroQuality)
     #expect(keyZeroQuality.compressionQuality == 0.0)
     #expect(keyMaxQuality.compressionQuality == 1.0)
+
+    let keyScopedPolicy = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      accessibilityDescription: "blue cat",
+      identifierPolicy: .descriptionScoped)
+    let keyExactPolicy = AdaptiveGlyphCache.Key(
+      contentIdentifier: "cat",
+      maximumDimension: 128,
+      accessibilityDescription: "blue cat",
+      identifierPolicy: .exact)
+    #expect(keyScopedPolicy == keyDescA)
+    #expect(keyScopedPolicy != keyExactPolicy)
+    #expect(keyScopedPolicy.identifierPolicy == .descriptionScoped)
+    #expect(keyExactPolicy.identifierPolicy == .exact)
+    #expect(keyPreForged.identifierPolicy == nil)
   }
 
   @Test("cache separates entries with different normalized compressionQuality values")

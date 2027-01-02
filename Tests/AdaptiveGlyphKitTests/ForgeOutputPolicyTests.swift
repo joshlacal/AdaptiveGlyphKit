@@ -73,7 +73,10 @@ import Testing
       if let encodedContent {
         #expect(encodedContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount)
         let forged = try #require(glyph)
-        #expect(forged.contentIdentifier == id)
+        let expectedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+          for: id,
+          accessibilityDescription: description)
+        #expect(forged.contentIdentifier == expectedID)
         #expect(forged.contentDescription == description)
         #expect(forged.imageContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount)
         #expect(AdaptiveImageGlyphContentValidator.accepts(forged.imageContent))
@@ -112,7 +115,10 @@ import Testing
       if let encodedContent {
         #expect(encodedContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount)
         let forged = try #require(glyph)
-        #expect(forged.contentIdentifier == id)
+        let expectedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+          for: id,
+          accessibilityDescription: description)
+        #expect(forged.contentIdentifier == expectedID)
         #expect(forged.contentDescription == description)
         #expect(forged.imageContent.count <= AdaptiveImageGlyphForge.maximumImageContentByteCount)
         #expect(AdaptiveImageGlyphContentValidator.accepts(forged.imageContent))

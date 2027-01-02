@@ -6,9 +6,9 @@ import Foundation
 ///
 /// Entries are keyed by ``Key`` (the glyph's normalized `contentIdentifier`,
 /// optional normalized maximum pixel dimension, optional normalized
-/// accessibility description, and optional normalized compression quality) and
-/// evicted in least-recently-used order whenever either ``countLimit`` or
-/// ``totalByteLimit`` would be exceeded.
+/// accessibility description, optional normalized compression quality, and
+/// optional identifier policy) and evicted in least-recently-used order
+/// whenever either ``countLimit`` or ``totalByteLimit`` would be exceeded.
 ///
 /// Concurrent requests for the same key share a single in-flight producer task.
 /// Cancelling one waiter throws `CancellationError` for that waiter without
@@ -33,25 +33,30 @@ public actor AdaptiveGlyphCache {
     ///
     /// Including this property in ``Key`` guarantees that `AdaptiveGlyphCache`
     /// never shares forged HEIC bytes across distinct accessibility
-    /// descriptions. Note that `NSAdaptiveImageGlyph` itself may reuse cached
-    /// per-`contentIdentifier` metadata (including `contentDescription`) when
-    /// multiple instances are constructed for the same `contentIdentifier` in
-    /// one process; use distinct `contentIdentifier` values when distinct
-    /// runtime `contentDescription` values are required.
+    /// descriptions. Combined with
+    /// ``AdaptiveImageGlyphForge/IdentifierPolicy/descriptionScoped`` (the
+    /// default), distinct descriptions for the same base `contentIdentifier`
+    /// also receive distinct TIFF `DocumentName` values so
+    /// `NSAdaptiveImageGlyph` does not reuse stale metadata process-wide.
     public let accessibilityDescription: String?
 
     /// Normalized lossy HEIC compression quality (`0.0...1.0`) for forged
     /// source images, or `nil` for pre-forged `imageContent` entries.
     public let compressionQuality: CGFloat?
 
+    /// Identifier policy used when forging TIFF `DocumentName` values, or `nil`
+    /// for pre-forged `imageContent` entries.
+    public let identifierPolicy: AdaptiveImageGlyphForge.IdentifierPolicy?
+
     /// Creates a cache key from a content identifier, an optional normalized
-    /// pixel dimension, an optional accessibility description, and an optional
-    /// HEIC compression quality.
+    /// pixel dimension, an optional accessibility description, an optional
+    /// HEIC compression quality, and an optional identifier policy.
     public init(
       contentIdentifier: String,
       maximumPixelDimension: Int? = nil,
       accessibilityDescription: String? = nil,
-      compressionQuality: CGFloat? = nil
+      compressionQuality: CGFloat? = nil,
+      identifierPolicy: AdaptiveImageGlyphForge.IdentifierPolicy? = nil
     ) {
       self.contentIdentifier = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
       self.maximumPixelDimension = maximumPixelDimension
@@ -59,17 +64,19 @@ public actor AdaptiveGlyphCache {
         accessibilityDescription)
       self.compressionQuality = compressionQuality.map(
         AdaptiveImageGlyphForge.normalizedCompressionQuality)
+      self.identifierPolicy = identifierPolicy
     }
 
     /// Creates a cache key from a content identifier, a caller-supplied
     /// `maximumDimension` normalized using the package's forge clamping policy,
-    /// an optional accessibility description, and a `compressionQuality`
-    /// normalized to `0.0...1.0`.
+    /// an optional accessibility description, a `compressionQuality`
+    /// normalized to `0.0...1.0`, and an `identifierPolicy`.
     public init(
       contentIdentifier: String,
       maximumDimension: CGFloat,
       accessibilityDescription: String? = nil,
-      compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality
+      compressionQuality: CGFloat = AdaptiveImageGlyphForge.defaultCompressionQuality,
+      identifierPolicy: AdaptiveImageGlyphForge.IdentifierPolicy = .descriptionScoped
     ) {
       self.contentIdentifier = contentIdentifier.trimmingCharacters(in: .whitespacesAndNewlines)
       self.maximumPixelDimension = AdaptiveImageGlyphForge.normalizedPixelDimension(
@@ -78,6 +85,7 @@ public actor AdaptiveGlyphCache {
         accessibilityDescription)
       self.compressionQuality = AdaptiveImageGlyphForge.normalizedCompressionQuality(
         compressionQuality)
+      self.identifierPolicy = identifierPolicy
     }
   }
 
@@ -148,18 +156,21 @@ public actor AdaptiveGlyphCache {
   }
 
   /// Convenience lookup by `contentIdentifier`, optional `maximumDimension`,
-  /// optional `accessibilityDescription`, and optional `compressionQuality`.
+  /// optional `accessibilityDescription`, optional `compressionQuality`, and
+  /// optional `identifierPolicy`.
   ///
-  /// When `maximumDimension` is provided and `compressionQuality` is omitted,
-  /// `compressionQuality` defaults to
-  /// ``AdaptiveImageGlyphForge/defaultCompressionQuality`` to match forged
-  /// entries. When `maximumDimension` is `nil`, `compressionQuality` remains
-  /// `nil` unless explicitly supplied to match pre-forged entries.
+  /// When `maximumDimension` is provided and `compressionQuality` or
+  /// `identifierPolicy` is omitted, they default to
+  /// ``AdaptiveImageGlyphForge/defaultCompressionQuality`` and
+  /// ``AdaptiveImageGlyphForge/IdentifierPolicy/descriptionScoped`` to match
+  /// forged entries. When `maximumDimension` is `nil`, both remain `nil`
+  /// unless explicitly supplied to match pre-forged entries.
   public func imageContent(
     for contentIdentifier: String,
     maximumDimension: CGFloat? = nil,
     accessibilityDescription: String? = nil,
-    compressionQuality: CGFloat? = nil
+    compressionQuality: CGFloat? = nil,
+    identifierPolicy: AdaptiveImageGlyphForge.IdentifierPolicy? = nil
   ) -> Data? {
     let key: Key =
       if let maximumDimension {
@@ -168,12 +179,14 @@ public actor AdaptiveGlyphCache {
           maximumDimension: maximumDimension,
           accessibilityDescription: accessibilityDescription,
           compressionQuality: compressionQuality
-            ?? AdaptiveImageGlyphForge.defaultCompressionQuality)
+            ?? AdaptiveImageGlyphForge.defaultCompressionQuality,
+          identifierPolicy: identifierPolicy ?? .descriptionScoped)
       } else {
         Key(
           contentIdentifier: contentIdentifier,
           accessibilityDescription: accessibilityDescription,
-          compressionQuality: compressionQuality)
+          compressionQuality: compressionQuality,
+          identifierPolicy: identifierPolicy)
       }
     return imageContent(for: key)
   }

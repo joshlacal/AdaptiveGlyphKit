@@ -71,8 +71,11 @@ import Testing
         imageData: TestImageSupport.blueCirclePNG(),
         contentIdentifier: id,
         accessibilityDescription: "desc")
+      let expectedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: id,
+        accessibilityDescription: "desc")
       let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: content))
-      #expect(glyph.contentIdentifier == id)
+      #expect(glyph.contentIdentifier == expectedID)
       #expect(glyph.contentDescription == "desc")
     }
 
@@ -204,13 +207,70 @@ import Testing
         imageData: TestImageSupport.blueCirclePNG(),
         contentIdentifier: "  trimmed-id-2  ",
         accessibilityDescription: "  trimmed description  ")
+      let expectedScopedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: "trimmed-id-2",
+        accessibilityDescription: "trimmed description")
       let source = try #require(
         CGImageSourceCreateWithData(contentWithDescription as CFData, nil))
       let properties = try #require(
         CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
       let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
-      #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == "trimmed-id-2")
+      #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == expectedScopedID)
       #expect(tiff[kCGImagePropertyTIFFImageDescription] as? String == "trimmed description")
+    }
+
+    @Test(
+      "isolates distinct descriptions for the same base identifier in one process without embedding raw alt text",
+      .requiresHEICEncoder)
+    func isolatesDistinctDescriptionsForSameBaseIdentifier() throws {
+      let png = TestImageSupport.blueCirclePNG()
+      let baseID = "shared-base-id-isolation"
+      let firstDescription = "secret user alt text alpha"
+      let secondDescription = "secret user alt text beta"
+
+      let firstGlyph = try #require(
+        AdaptiveImageGlyphForge.makeGlyph(
+          imageData: png,
+          contentIdentifier: baseID,
+          accessibilityDescription: firstDescription))
+      let secondGlyph = try #require(
+        AdaptiveImageGlyphForge.makeGlyph(
+          imageData: png,
+          contentIdentifier: baseID,
+          accessibilityDescription: secondDescription))
+      let unlabeledGlyph = try #require(
+        AdaptiveImageGlyphForge.makeGlyph(
+          imageData: png,
+          contentIdentifier: baseID,
+          accessibilityDescription: nil))
+
+      #expect(firstGlyph.contentDescription == firstDescription)
+      #expect(secondGlyph.contentDescription == secondDescription)
+      #expect(unlabeledGlyph.contentDescription.isEmpty)
+      #expect(firstGlyph.contentIdentifier != secondGlyph.contentIdentifier)
+      #expect(firstGlyph.contentIdentifier != unlabeledGlyph.contentIdentifier)
+      #expect(secondGlyph.contentIdentifier != unlabeledGlyph.contentIdentifier)
+      #expect(firstGlyph.contentIdentifier.hasPrefix(baseID))
+      #expect(!firstGlyph.contentIdentifier.contains(firstDescription))
+      #expect(!secondGlyph.contentIdentifier.contains(secondDescription))
+    }
+
+    @Test(
+      "exact identifierPolicy writes unmodified contentIdentifier into TIFF DocumentName",
+      .requiresHEICEncoder)
+    func exactIdentifierPolicyWritesVerbatimDocumentName() throws {
+      let exactID = "exact-policy-id"
+      let content = try AdaptiveImageGlyphForge.makeImageContent(
+        imageData: TestImageSupport.blueCirclePNG(),
+        contentIdentifier: "  \(exactID)  ",
+        accessibilityDescription: "exact description",
+        identifierPolicy: .exact)
+      let source = try #require(CGImageSourceCreateWithData(content as CFData, nil))
+      let properties = try #require(
+        CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])
+      let tiff = try #require(properties[kCGImagePropertyTIFFDictionary] as? [CFString: Any])
+      #expect(tiff[kCGImagePropertyTIFFDocumentName] as? String == exactID)
+      #expect(tiff[kCGImagePropertyTIFFImageDescription] as? String == "exact description")
     }
   }
 #endif

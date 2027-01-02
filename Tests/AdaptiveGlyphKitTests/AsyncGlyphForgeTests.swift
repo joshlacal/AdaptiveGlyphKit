@@ -164,7 +164,11 @@ struct AsyncGlyphForgeTests {
           contentIdentifier: "sync-in-async-glyph-data",
           accessibilityDescription: "sync glyph data",
           maximumDimension: 64))
-      #expect(dataGlyph.contentIdentifier == "sync-in-async-glyph-data")
+      #expect(
+        dataGlyph.contentIdentifier
+          == (try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+            for: "sync-in-async-glyph-data",
+            accessibilityDescription: "sync glyph data")))
 
       let cgGlyph = try #require(
         AdaptiveImageGlyphForge.makeGlyph(
@@ -172,11 +176,19 @@ struct AsyncGlyphForgeTests {
           contentIdentifier: "sync-in-async-glyph-cg",
           accessibilityDescription: "sync glyph cg",
           maximumDimension: 64))
-      #expect(cgGlyph.contentIdentifier == "sync-in-async-glyph-cg")
+      #expect(
+        cgGlyph.contentIdentifier
+          == (try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+            for: "sync-in-async-glyph-cg",
+            accessibilityDescription: "sync glyph cg")))
 
       let preForgedGlyph = try #require(
         AdaptiveImageGlyphForge.makeGlyph(imageContent: dataContent))
-      #expect(preForgedGlyph.contentIdentifier == "sync-in-async-data")
+      #expect(
+        preForgedGlyph.contentIdentifier
+          == (try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+            for: "sync-in-async-data",
+            accessibilityDescription: "sync data")))
 
       let attributedFromData = AttributedString.adaptiveImageGlyph(
         from: png,
@@ -246,7 +258,11 @@ struct AsyncGlyphForgeTests {
         })
 
       let unwrapped = try #require(glyph)
-      #expect(unwrapped.contentIdentifier == "async-off-main-cgimage")
+      #expect(
+        unwrapped.contentIdentifier
+          == (try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+            for: "async-off-main-cgimage",
+            accessibilityDescription: "solid")))
       #expect(
         await cache.imageContent(
           for: "async-off-main-cgimage",
@@ -447,16 +463,26 @@ struct AsyncGlyphForgeTests {
         maximumDimension: 128,
         cache: cache)
 
+      let expectedFirstID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: id,
+        accessibilityDescription: "first description")
+      let expectedSecondID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: id,
+        accessibilityDescription: "second description")
+      let expectedUnlabeledID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: id,
+        accessibilityDescription: nil)
+
       let firstTIFF = try Self.decodedTIFFMetadata(from: firstData)
-      #expect(firstTIFF.documentName == id)
+      #expect(firstTIFF.documentName == expectedFirstID)
       #expect(firstTIFF.imageDescription == "first description")
 
       let secondTIFF = try Self.decodedTIFFMetadata(from: secondData)
-      #expect(secondTIFF.documentName == id)
+      #expect(secondTIFF.documentName == expectedSecondID)
       #expect(secondTIFF.imageDescription == "second description")
 
       let unlabeledTIFF = try Self.decodedTIFFMetadata(from: unlabeledData)
-      #expect(unlabeledTIFF.documentName == id)
+      #expect(unlabeledTIFF.documentName == expectedUnlabeledID)
       #expect(unlabeledTIFF.imageDescription == nil)
 
       // Distinct normalized descriptions must produce distinct forged HEIC bytes
@@ -481,16 +507,40 @@ struct AsyncGlyphForgeTests {
           maximumDimension: 128,
           accessibilityDescription: nil) == unlabeledData)
 
-      // System acceptance check: every forged payload is accepted by
-      // NSAdaptiveImageGlyph. Note that NSAdaptiveImageGlyph may reuse cached
-      // per-contentIdentifier metadata (including contentDescription) across
-      // instances sharing the same contentIdentifier in one process, so
-      // contentDescription round-trips are verified with distinct identifiers
-      // below.
-      for data in [firstData, secondData, unlabeledData] {
-        let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: data))
-        #expect(glyph.contentIdentifier == id)
-      }
+      // Default description-scoped identifiers isolate NSAdaptiveImageGlyph
+      // metadata per description even when constructed from the same base ID
+      // in one process.
+      let firstGlyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: firstData))
+      let secondGlyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: secondData))
+      let unlabeledGlyph = try #require(
+        AdaptiveImageGlyphForge.makeGlyph(imageContent: unlabeledData))
+      #expect(firstGlyph.contentIdentifier == expectedFirstID)
+      #expect(firstGlyph.contentDescription == "first description")
+      #expect(secondGlyph.contentIdentifier == expectedSecondID)
+      #expect(secondGlyph.contentDescription == "second description")
+      #expect(unlabeledGlyph.contentIdentifier == expectedUnlabeledID)
+      #expect(unlabeledGlyph.contentDescription.isEmpty)
+
+      // Selecting .exact policy isolates its cache entry from .descriptionScoped
+      // and writes the verbatim base identifier into TIFF DocumentName.
+      let exactFirstData = try await AdaptiveImageGlyphForge.makeImageContent(
+        imageData: png,
+        contentIdentifier: id,
+        accessibilityDescription: "first description",
+        maximumDimension: 128,
+        identifierPolicy: .exact,
+        cache: cache)
+      let exactTIFF = try Self.decodedTIFFMetadata(from: exactFirstData)
+      #expect(exactTIFF.documentName == id)
+      #expect(exactTIFF.imageDescription == "first description")
+      #expect(exactFirstData != firstData)
+      #expect(await cache.count == 4)
+      #expect(
+        await cache.imageContent(
+          for: id,
+          maximumDimension: 128,
+          accessibilityDescription: "first description",
+          identifierPolicy: .exact) == exactFirstData)
 
       // Equivalent normalized metadata (padded identifier/description and blank description)
       // must hit the existing cache entries without re-encoding.
@@ -611,8 +661,11 @@ struct AsyncGlyphForgeTests {
       #expect(await cache.count == 4)
       for (index, testCase) in cases.enumerated() {
         let data = try #require(dataResults[index])
+        let expectedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+          for: id,
+          accessibilityDescription: testCase.expected)
         let tiff = try Self.decodedTIFFMetadata(from: data)
-        #expect(tiff.documentName == id)
+        #expect(tiff.documentName == expectedID)
         #expect(tiff.imageDescription == testCase.expected)
         #expect(
           await cache.imageContent(
@@ -620,7 +673,8 @@ struct AsyncGlyphForgeTests {
             maximumDimension: 128,
             accessibilityDescription: testCase.expected) == data)
         let glyph = try #require(AdaptiveImageGlyphForge.makeGlyph(imageContent: data))
-        #expect(glyph.contentIdentifier == id)
+        #expect(glyph.contentIdentifier == expectedID)
+        #expect(glyph.contentDescription == (testCase.expected ?? ""))
       }
       #expect(dataResults[0] == dataResults[3])
       #expect(dataResults[4] == dataResults[5])
@@ -659,14 +713,17 @@ struct AsyncGlyphForgeTests {
 
       #expect(await cgCache.count == cgDescriptions.count)
       for (index, expected) in cgDescriptions.enumerated() {
-        #expect(cgGlyphIdentifiers[index] == cgID)
+        let expectedID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+          for: cgID,
+          accessibilityDescription: expected)
+        #expect(cgGlyphIdentifiers[index] == expectedID)
         let cachedData = try #require(
           await cgCache.imageContent(
             for: cgID,
             maximumDimension: 64,
             accessibilityDescription: expected))
         let tiff = try Self.decodedTIFFMetadata(from: cachedData)
-        #expect(tiff.documentName == cgID)
+        #expect(tiff.documentName == expectedID)
         #expect(tiff.imageDescription == expected)
       }
 
