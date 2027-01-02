@@ -44,9 +44,8 @@ Options:
   --repo <name>        Limit execution to a specific repository from the
                        manifest (may be passed multiple times; REQUIRED with
                        --apply).
-  --evaluate           Use enforcement="evaluate" for safe rollout (matches the
-                       default manifest).
-  --active             Override enforcement to "active".
+  --evaluate           Override enforcement to "evaluate" for safe rollout.
+  --active             Use enforcement="active" (matches the default manifest).
   --manifest <path>    Path to the ruleset manifest JSON file
                        (default: .github/rulesets/main-branch-rulesets.json).
   --api-base <url>     Override GitHub REST API base URL
