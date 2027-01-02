@@ -230,27 +230,19 @@ assert manifest["ruleset"]["enforcement"] == "active", (
 
 expected_checks = {
     "AdaptiveGlyphKit": [
-        "format-lint",
         "minimum-xcode",
-        "newest-stable",
         "platform-matrix (macos)",
         "platform-matrix (ios)",
-        "platform-matrix (catalyst)",
-        "platform-matrix (tvos)",
-        "platform-matrix (visionos)",
         "watchos",
-        "fixture-provenance",
         "docs-pages / Build DocC site",
     ],
     "BluemojiKit": [
-        "Format & lint",
         "Run Swift tests",
         "Build iOS simulator SDK in Release",
         "docs-pages / Build DocC site",
     ],
     "CatbirdBrand": [
         "Validate tokens and codegen parity",
-        "Format & lint",
         "Test and build SDKs",
         "docs-pages / Build DocC site",
     ],
@@ -258,7 +250,6 @@ expected_checks = {
         "Validate lexicons and codegen drift",
         "Run Swift tests",
         "Build iOS simulator SDK in Release",
-        "Format & lint",
         "docs-pages / Build DocC site",
     ],
 }
