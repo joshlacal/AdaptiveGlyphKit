@@ -11,9 +11,12 @@ import Foundation
 /// whenever either ``countLimit`` or ``totalByteLimit`` would be exceeded.
 ///
 /// Concurrent requests for the same key share a single in-flight producer task.
+/// Distinct cache misses beyond ``maxConcurrentProductions`` wait in a
+/// lightweight queue until a slot opens rather than spawning unbounded tasks.
 /// Cancelling one waiter throws `CancellationError` for that waiter without
 /// cancelling the shared producer while another active waiter still needs the
-/// result; cancelling the last active waiter cancels the shared producer task.
+/// result; cancelling the last active waiter cancels or drops the shared
+/// producer immediately.
 ///
 /// `AdaptiveGlyphCache` is available on every supported platform, including
 /// watchOS, and performs no disk persistence.
@@ -95,11 +98,24 @@ public actor AdaptiveGlyphCache {
   /// Default maximum total byte budget across all cached glyph entries (16 MiB).
   public static let defaultTotalByteLimit: Int = 16 * 1_048_576
 
+  /// Default maximum number of distinct cache-miss producers executed
+  /// concurrently.
+  ///
+  /// Derived from `ProcessInfo.processInfo.activeProcessorCount` and clamped to
+  /// `3...4` so burst loads stay bounded across mobile and desktop devices.
+  public static let defaultMaxConcurrentProductions: Int = min(
+    max(ProcessInfo.processInfo.activeProcessorCount, 3),
+    4)
+
   /// Maximum number of entries retained in the cache.
   public let countLimit: Int
 
   /// Maximum cumulative size in bytes of all entries retained in the cache.
   public let totalByteLimit: Int
+
+  /// Maximum number of distinct cache-miss producers allowed to execute
+  /// concurrently.
+  public let maxConcurrentProductions: Int
 
   private struct CacheNode {
     var data: Data
@@ -107,10 +123,19 @@ public actor AdaptiveGlyphCache {
     var next: Key?
   }
 
+  private enum InFlightState {
+    case queued(
+      priority: TaskPriority,
+      validateResult: Bool,
+      produce: @Sendable () async throws -> Data
+    )
+    case running(Task<Void, Never>)
+  }
+
   private struct InFlightEntry {
     let id: UInt64
     let key: Key
-    let task: Task<Void, Never>
+    var state: InFlightState
     var waiters: [UInt64: CheckedContinuation<Data, any Error>]
     var isInvalidated: Bool
   }
@@ -129,6 +154,9 @@ public actor AdaptiveGlyphCache {
 
   private var inFlightEntries: [UInt64: InFlightEntry] = [:]
   private var activeInFlightByKey: [Key: UInt64] = [:]
+  private var runningEntryIDs: Set<UInt64> = []
+  private var queuedEntryIDs: [UInt64] = []
+  private var queuedHeadIndex = 0
   private var waiterToEntryID: [UInt64: UInt64] = [:]
   private var pendingWaiters: Set<UInt64> = []
   private var cancelledWaiters: Set<UInt64> = []
@@ -139,12 +167,17 @@ public actor AdaptiveGlyphCache {
   /// - Parameters:
   ///   - countLimit: Maximum number of cached entries. Negative values clamp to `0`.
   ///   - totalByteLimit: Maximum total bytes across all cached entries. Negative values clamp to `0`.
+  ///   - maxConcurrentProductions: Maximum number of distinct cache-miss
+  ///     producers allowed to execute concurrently. Non-positive values clamp
+  ///     to `1`.
   public init(
     countLimit: Int = defaultCountLimit,
-    totalByteLimit: Int = defaultTotalByteLimit
+    totalByteLimit: Int = defaultTotalByteLimit,
+    maxConcurrentProductions: Int = defaultMaxConcurrentProductions
   ) {
     self.countLimit = max(0, countLimit)
     self.totalByteLimit = max(0, totalByteLimit)
+    self.maxConcurrentProductions = max(1, maxConcurrentProductions)
   }
 
   /// Returns cached `imageContent` bytes for `key`, updating its recency, or
@@ -348,14 +381,44 @@ public actor AdaptiveGlyphCache {
     }
 
     let entryID = nextToken()
-    let task = Task.detached(priority: Task.currentPriority) { [weak self] in
+    inFlightEntries[entryID] = InFlightEntry(
+      id: entryID,
+      key: key,
+      state: .queued(
+        priority: Task.currentPriority,
+        validateResult: validateResult,
+        produce: produce),
+      waiters: [waiterID: continuation],
+      isInvalidated: false)
+    activeInFlightByKey[key] = entryID
+    waiterToEntryID[waiterID] = entryID
+
+    if runningEntryIDs.count < maxConcurrentProductions {
+      startEntry(entryID)
+    } else {
+      queuedEntryIDs.append(entryID)
+    }
+  }
+
+  private func startEntry(_ entryID: UInt64) {
+    guard
+      var entry = inFlightEntries[entryID],
+      case .queued(let priority, let validateResult, let produce) = entry.state
+    else {
+      return
+    }
+
+    let task = Task.detached(priority: priority) { [weak self] in
       let result: Result<Data, any Error>
       do {
         try Task.checkCancellation()
         let produced = try await produce()
         try Task.checkCancellation()
         if validateResult {
-          result = .success(try AdaptiveImageGlyphForge.validatedEncodedOutput(produced))
+          result = .success(
+            try await GlyphWorkerPool.shared.run {
+              try AdaptiveImageGlyphForge.validatedEncodedOutput(produced)
+            })
         } else {
           result = .success(produced)
         }
@@ -365,14 +428,36 @@ public actor AdaptiveGlyphCache {
       await self?.finishInFlight(entryID: entryID, result: result)
     }
 
-    inFlightEntries[entryID] = InFlightEntry(
-      id: entryID,
-      key: key,
-      task: task,
-      waiters: [waiterID: continuation],
-      isInvalidated: false)
-    activeInFlightByKey[key] = entryID
-    waiterToEntryID[waiterID] = entryID
+    entry.state = .running(task)
+    inFlightEntries[entryID] = entry
+    runningEntryIDs.insert(entryID)
+  }
+
+  private func startNextQueuedIfPossible() {
+    while runningEntryIDs.count < maxConcurrentProductions,
+      let entryID = dequeueNextEntryID()
+    {
+      guard inFlightEntries[entryID] != nil else { continue }
+      startEntry(entryID)
+    }
+  }
+
+  private func dequeueNextEntryID() -> UInt64? {
+    guard queuedHeadIndex < queuedEntryIDs.count else {
+      queuedEntryIDs.removeAll(keepingCapacity: false)
+      queuedHeadIndex = 0
+      return nil
+    }
+    let entryID = queuedEntryIDs[queuedHeadIndex]
+    queuedHeadIndex += 1
+    if queuedHeadIndex == queuedEntryIDs.count {
+      queuedEntryIDs.removeAll(keepingCapacity: false)
+      queuedHeadIndex = 0
+    } else if queuedHeadIndex >= 64 && queuedHeadIndex * 2 >= queuedEntryIDs.count {
+      queuedEntryIDs.removeFirst(queuedHeadIndex)
+      queuedHeadIndex = 0
+    }
+    return entryID
   }
 
   private func cancelWaiter(_ waiterID: UInt64) {
@@ -386,7 +471,12 @@ public actor AdaptiveGlyphCache {
         if activeInFlightByKey[entry.key] == entryID {
           activeInFlightByKey.removeValue(forKey: entry.key)
         }
-        entry.task.cancel()
+        switch entry.state {
+        case .queued:
+          break
+        case .running(let task):
+          task.cancel()
+        }
       } else {
         inFlightEntries[entryID] = entry
       }
@@ -399,22 +489,26 @@ public actor AdaptiveGlyphCache {
     entryID: UInt64,
     result: Result<Data, any Error>
   ) {
-    guard let entry = inFlightEntries.removeValue(forKey: entryID) else {
-      return
-    }
-    for waiterID in entry.waiters.keys {
-      waiterToEntryID.removeValue(forKey: waiterID)
-    }
-    if activeInFlightByKey[entry.key] == entryID {
-      activeInFlightByKey.removeValue(forKey: entry.key)
+    let wasRunning = runningEntryIDs.remove(entryID) != nil
+    if let entry = inFlightEntries.removeValue(forKey: entryID) {
+      for waiterID in entry.waiters.keys {
+        waiterToEntryID.removeValue(forKey: waiterID)
+      }
+      if activeInFlightByKey[entry.key] == entryID {
+        activeInFlightByKey.removeValue(forKey: entry.key)
+      }
+
+      if case .success(let data) = result, !entry.isInvalidated {
+        storeValidatedEntry(data, for: entry.key)
+      }
+
+      for continuation in entry.waiters.values {
+        continuation.resume(with: result)
+      }
     }
 
-    if case .success(let data) = result, !entry.isInvalidated {
-      storeValidatedEntry(data, for: entry.key)
-    }
-
-    for continuation in entry.waiters.values {
-      continuation.resume(with: result)
+    if wasRunning {
+      startNextQueuedIfPossible()
     }
   }
 

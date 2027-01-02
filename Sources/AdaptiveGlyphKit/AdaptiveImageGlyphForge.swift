@@ -124,14 +124,15 @@ public enum AdaptiveImageGlyphForge {
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: normalizedPixelDimension(maximumDimension),
       compressionQuality: compressionQuality,
-      checkCancellation: false)
+      cancellation: nil,
+      stageHandler: nil)
   }
 
   /// Asynchronously encode glyph image content from source image data off
   /// `@MainActor`.
   ///
   /// ImageIO decoding, EXIF orientation normalization, resizing, HEIC encoding,
-  /// and structural validation run on the cooperative thread pool with
+  /// and structural validation run on a bounded background worker queue with
   /// cancellation checkpoints before each expensive stage. Compression quality
   /// defaults to ``defaultCompressionQuality`` and is clamped to `0.0...1.0`.
   /// Pass `cache:` (either a shared ``AdaptiveGlyphCache`` or `nil`) to opt
@@ -170,6 +171,19 @@ public enum AdaptiveImageGlyphForge {
       identifierPolicy: identifierPolicy)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
     let normalizedQuality = normalizedCompressionQuality(compressionQuality)
+    let stageHandler = Self.onStage
+    let produce: @Sendable () async throws -> Data = {
+      try await GlyphWorkerPool.shared.run { cancellation in
+        try encodeImageContent(
+          imageData: imageData,
+          contentIdentifier: encodedIdentifier,
+          accessibilityDescription: normalizedDescription,
+          maximumPixelDimension: maximumPixelDimension,
+          compressionQuality: normalizedQuality,
+          cancellation: cancellation,
+          stageHandler: stageHandler)
+      }
+    }
     if let cache {
       let key = AdaptiveGlyphCache.Key(
         contentIdentifier: normalizedIdentifier,
@@ -177,23 +191,9 @@ public enum AdaptiveImageGlyphForge {
         accessibilityDescription: normalizedDescription,
         compressionQuality: normalizedQuality,
         identifierPolicy: identifierPolicy)
-      return try await cache.cachedOrProduce(for: key, validateResult: false) {
-        try encodeImageContent(
-          imageData: imageData,
-          contentIdentifier: encodedIdentifier,
-          accessibilityDescription: normalizedDescription,
-          maximumPixelDimension: maximumPixelDimension,
-          compressionQuality: normalizedQuality,
-          checkCancellation: true)
-      }
+      return try await cache.cachedOrProduce(for: key, validateResult: false, produce: produce)
     }
-    return try encodeImageContent(
-      imageData: imageData,
-      contentIdentifier: encodedIdentifier,
-      accessibilityDescription: normalizedDescription,
-      maximumPixelDimension: maximumPixelDimension,
-      compressionQuality: normalizedQuality,
-      checkCancellation: true)
+    return try await produce()
   }
 
   /// Encode glyph image content from an already-decoded image.
@@ -234,22 +234,23 @@ public enum AdaptiveImageGlyphForge {
       accessibilityDescription: normalizedDescription,
       maximumPixelDimension: normalizedPixelDimension(maximumDimension),
       compressionQuality: compressionQuality,
-      checkCancellation: false)
+      cancellation: nil,
+      stageHandler: nil)
   }
 
   /// Asynchronously encode glyph image content from an already-decoded image
   /// off `@MainActor`.
   ///
-  /// Resizing, HEIC encoding, and structural validation run on the cooperative
-  /// thread pool with cancellation checkpoints before each expensive stage.
-  /// Compression quality defaults to ``defaultCompressionQuality`` and is
-  /// clamped to `0.0...1.0`. Pass `cache:` (either a shared
-  /// ``AdaptiveGlyphCache`` or `nil`) to opt into this `async` overload without
-  /// shadowing synchronous calls inside `async` contexts. When `cache` is
-  /// provided, validated bytes are cached by normalized `contentIdentifier`,
-  /// normalized pixel dimension, normalized `accessibilityDescription`,
-  /// normalized `compressionQuality`, and `identifierPolicy`, and concurrent
-  /// requests for the same key are coalesced.
+  /// Resizing, HEIC encoding, and structural validation run on a bounded
+  /// background worker queue with cancellation checkpoints before each
+  /// expensive stage. Compression quality defaults to
+  /// ``defaultCompressionQuality`` and is clamped to `0.0...1.0`. Pass `cache:`
+  /// (either a shared ``AdaptiveGlyphCache`` or `nil`) to opt into this `async`
+  /// overload without shadowing synchronous calls inside `async` contexts. When
+  /// `cache` is provided, validated bytes are cached by normalized
+  /// `contentIdentifier`, normalized pixel dimension, normalized
+  /// `accessibilityDescription`, normalized `compressionQuality`, and
+  /// `identifierPolicy`, and concurrent requests for the same key are coalesced.
   ///
   /// This source-image API is compile-time unavailable on watchOS.
   ///
@@ -278,6 +279,19 @@ public enum AdaptiveImageGlyphForge {
       identifierPolicy: identifierPolicy)
     let maximumPixelDimension = normalizedPixelDimension(maximumDimension)
     let normalizedQuality = normalizedCompressionQuality(compressionQuality)
+    let stageHandler = Self.onStage
+    let produce: @Sendable () async throws -> Data = {
+      try await GlyphWorkerPool.shared.run { cancellation in
+        try encodeImageContent(
+          cgImage: cgImage,
+          contentIdentifier: encodedIdentifier,
+          accessibilityDescription: normalizedDescription,
+          maximumPixelDimension: maximumPixelDimension,
+          compressionQuality: normalizedQuality,
+          cancellation: cancellation,
+          stageHandler: stageHandler)
+      }
+    }
     if let cache {
       let key = AdaptiveGlyphCache.Key(
         contentIdentifier: normalizedIdentifier,
@@ -285,23 +299,9 @@ public enum AdaptiveImageGlyphForge {
         accessibilityDescription: normalizedDescription,
         compressionQuality: normalizedQuality,
         identifierPolicy: identifierPolicy)
-      return try await cache.cachedOrProduce(for: key, validateResult: false) {
-        try encodeImageContent(
-          cgImage: cgImage,
-          contentIdentifier: encodedIdentifier,
-          accessibilityDescription: normalizedDescription,
-          maximumPixelDimension: maximumPixelDimension,
-          compressionQuality: normalizedQuality,
-          checkCancellation: true)
-      }
+      return try await cache.cachedOrProduce(for: key, validateResult: false, produce: produce)
     }
-    return try encodeImageContent(
-      cgImage: cgImage,
-      contentIdentifier: encodedIdentifier,
-      accessibilityDescription: normalizedDescription,
-      maximumPixelDimension: maximumPixelDimension,
-      compressionQuality: normalizedQuality,
-      checkCancellation: true)
+    return try await produce()
   }
 
   // MARK: Glyphs (nil on any failure)
@@ -341,10 +341,10 @@ public enum AdaptiveImageGlyphForge {
   /// `@MainActor`.
   ///
   /// Decoding, resizing, HEIC encoding, validation, and glyph construction run
-  /// on the cooperative thread pool with cancellation checkpoints. Returns `nil`
-  /// if the task is cancelled or if decoding, encoding, preflight, or system
-  /// acceptance fails. This source-image API is compile-time unavailable on
-  /// watchOS.
+  /// on a bounded background worker queue with cancellation checkpoints.
+  /// Returns `nil` if the task is cancelled or if decoding, encoding,
+  /// preflight, or system acceptance fails. This source-image API is
+  /// compile-time unavailable on watchOS.
   @available(
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
@@ -371,9 +371,7 @@ public enum AdaptiveImageGlyphForge {
     else {
       return nil
     }
-    onStage?(.beforeSystemGlyph)
-    guard !Task.isCancelled else { return nil }
-    return systemGlyph(imageContent: content)
+    return await makeSystemGlyphOnWorkerPool(imageContent: content)
   }
 
   /// Forge an adaptive image glyph from an already-decoded `CGImage`.
@@ -410,10 +408,11 @@ public enum AdaptiveImageGlyphForge {
   /// Asynchronously forge an adaptive image glyph from an already-decoded
   /// `CGImage` off `@MainActor`.
   ///
-  /// Resizing, HEIC encoding, validation, and glyph construction run on the
-  /// cooperative thread pool with cancellation checkpoints. Returns `nil` if the
-  /// task is cancelled or if encoding, preflight, or system acceptance fails.
-  /// This source-image API is compile-time unavailable on watchOS.
+  /// Resizing, HEIC encoding, validation, and glyph construction run on a
+  /// bounded background worker queue with cancellation checkpoints. Returns
+  /// `nil` if the task is cancelled or if encoding, preflight, or system
+  /// acceptance fails. This source-image API is compile-time unavailable on
+  /// watchOS.
   @available(
     watchOS, unavailable,
     message: "Forge on an encoding-capable platform, then pass imageContent."
@@ -440,9 +439,7 @@ public enum AdaptiveImageGlyphForge {
     else {
       return nil
     }
-    onStage?(.beforeSystemGlyph)
-    guard !Task.isCancelled else { return nil }
-    return systemGlyph(imageContent: content)
+    return await makeSystemGlyphOnWorkerPool(imageContent: content)
   }
 
   /// Build a glyph from bounded pre-forged adaptive-glyph content.
@@ -472,20 +469,29 @@ public enum AdaptiveImageGlyphForge {
   /// Asynchronously validate and build a glyph from bounded pre-forged
   /// adaptive-glyph content off `@MainActor`.
   ///
-  /// Structural validation and `NSAdaptiveImageGlyph` construction run on the
-  /// cooperative thread pool with cancellation checkpoints. When `cache` is
-  /// provided and the validated content carries a `contentIdentifier`, the
-  /// validated bytes are stored in `cache` for subsequent lookups.
+  /// Structural validation and `NSAdaptiveImageGlyph` construction run on a
+  /// bounded background worker queue with cancellation checkpoints. When
+  /// `cache` is provided and the validated content carries a
+  /// `contentIdentifier`, the validated bytes are stored in `cache` for
+  /// subsequent lookups.
   ///
   /// This API is available on every supported platform, including watchOS.
   public static func makeGlyph(
     imageContent: Data,
     cache: AdaptiveGlyphCache?
   ) async -> NSAdaptiveImageGlyph? {
-    onStage?(.beforeValidation)
     guard !Task.isCancelled else { return nil }
-    let validation = AdaptiveImageGlyphContentValidator.validate(imageContent)
-    guard validation.isValid else { return nil }
+    let stageHandler = Self.onStage
+    guard
+      let validation = try? await GlyphWorkerPool.shared.run({ cancellation in
+        stageHandler?(.beforeValidation)
+        try cancellation.checkCancellation()
+        return AdaptiveImageGlyphContentValidator.validate(imageContent)
+      }),
+      validation.isValid
+    else {
+      return nil
+    }
     if let cache, let contentIdentifier = validation.contentIdentifier {
       await cache.storeValidated(
         imageContent,
@@ -493,9 +499,26 @@ public enum AdaptiveImageGlyphForge {
           contentIdentifier: contentIdentifier,
           accessibilityDescription: validation.accessibilityDescription))
     }
-    onStage?(.beforeSystemGlyph)
+    return await makeSystemGlyphOnWorkerPool(imageContent: imageContent)
+  }
+
+  /// Transfers a freshly created immutable `NSAdaptiveImageGlyph` out of the
+  /// worker closure without assuming SDK `Sendable` conformance.
+  private struct GlyphTransferBox: @unchecked Sendable {
+    let glyph: NSAdaptiveImageGlyph?
+  }
+
+  private static func makeSystemGlyphOnWorkerPool(
+    imageContent: Data
+  ) async -> NSAdaptiveImageGlyph? {
     guard !Task.isCancelled else { return nil }
-    return systemGlyph(imageContent: imageContent)
+    let stageHandler = Self.onStage
+    let boxed = try? await GlyphWorkerPool.shared.run { cancellation in
+      stageHandler?(.beforeSystemGlyph)
+      try cancellation.checkCancellation()
+      return GlyphTransferBox(glyph: systemGlyph(imageContent: imageContent))
+    }
+    return boxed?.glyph
   }
 
   /// `NSAdaptiveImageGlyph(imageContent:)` is imported as non-failable but
@@ -786,11 +809,12 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String?,
     maximumPixelDimension: Int,
     compressionQuality: CGFloat,
-    checkCancellation: Bool
+    cancellation: GlyphWorkerPool.WorkerCancellation?,
+    stageHandler: (@Sendable (ForgeStage) -> Void)?
   ) throws -> Data {
-    if checkCancellation {
-      onStage?(.beforeDecode)
-      try Task.checkCancellation()
+    if let cancellation {
+      stageHandler?(.beforeDecode)
+      try cancellation.checkCancellation()
     }
     guard
       let cgImage = normalizedImage(
@@ -805,7 +829,8 @@ public enum AdaptiveImageGlyphForge {
       accessibilityDescription: accessibilityDescription,
       maximumPixelDimension: maximumPixelDimension,
       compressionQuality: compressionQuality,
-      checkCancellation: checkCancellation)
+      cancellation: cancellation,
+      stageHandler: stageHandler)
   }
 
   private static func encodeImageContent(
@@ -814,11 +839,12 @@ public enum AdaptiveImageGlyphForge {
     accessibilityDescription: String?,
     maximumPixelDimension: Int,
     compressionQuality: CGFloat,
-    checkCancellation: Bool
+    cancellation: GlyphWorkerPool.WorkerCancellation?,
+    stageHandler: (@Sendable (ForgeStage) -> Void)?
   ) throws -> Data {
-    if checkCancellation {
-      onStage?(.beforeResize)
-      try Task.checkCancellation()
+    if let cancellation {
+      stageHandler?(.beforeResize)
+      try cancellation.checkCancellation()
     }
     guard
       let image = resizedImage(
@@ -827,9 +853,9 @@ public enum AdaptiveImageGlyphForge {
     else {
       throw GlyphForgeError.encodingFailed
     }
-    if checkCancellation {
-      onStage?(.beforeEncode)
-      try Task.checkCancellation()
+    if let cancellation {
+      stageHandler?(.beforeEncode)
+      try cancellation.checkCancellation()
     }
     let initialCapacity = estimatedOutputCapacity(width: image.width, height: image.height)
     guard let out = NSMutableData(capacity: initialCapacity) else {
@@ -855,9 +881,9 @@ public enum AdaptiveImageGlyphForge {
     ]
     CGImageDestinationAddImage(dest, image, properties as CFDictionary)
     guard CGImageDestinationFinalize(dest) else { throw GlyphForgeError.encodingFailed }
-    if checkCancellation {
-      onStage?(.beforeValidation)
-      try Task.checkCancellation()
+    if let cancellation {
+      stageHandler?(.beforeValidation)
+      try cancellation.checkCancellation()
     }
     guard out.length <= maximumImageContentByteCount else {
       throw GlyphForgeError.outputExceedsConsumerLimits
