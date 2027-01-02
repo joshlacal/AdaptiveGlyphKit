@@ -1,8 +1,17 @@
 import CoreGraphics
+import CryptoKit
 import Foundation
 
+#if canImport(UIKit)
+  import UIKit
+#elseif canImport(AppKit)
+  import AppKit
+#endif
+
 /// An actor-backed, bounded in-memory cache of validated adaptive-image-glyph
-/// `imageContent` bytes with in-flight request deduplication.
+/// `imageContent` bytes, lazily retained parsed `NSAdaptiveImageGlyph`
+/// instances, and bridged `AttributedString` runs with in-flight request
+/// deduplication.
 ///
 /// Entries are keyed by ``Key`` (the glyph's normalized `contentIdentifier`,
 /// optional normalized maximum pixel dimension, optional normalized
@@ -119,6 +128,9 @@ public actor AdaptiveGlyphCache {
 
   private struct CacheNode {
     var data: Data
+    var digest: ContentDigest
+    var glyph: NSAdaptiveImageGlyph?
+    var attributedString: AttributedString?
     var previous: Key?
     var next: Key?
   }
@@ -140,7 +152,23 @@ public actor AdaptiveGlyphCache {
     var isInvalidated: Bool
   }
 
+  struct ContentDigest: Hashable, Sendable {
+    let bytes: Data
+  }
+
+  struct GlyphEntryHit: Sendable {
+    let data: Data
+    let glyph: NSAdaptiveImageGlyph
+  }
+
+  struct ValidatedEntryHit: Sendable {
+    let key: Key
+    let glyph: NSAdaptiveImageGlyph?
+    let attributedString: AttributedString?
+  }
+
   private var nodes: [Key: CacheNode] = [:]
+  private var keysByDigest: [ContentDigest: [Key]] = [:]
   private var head: Key?
   private var tail: Key?
 
@@ -260,6 +288,7 @@ public actor AdaptiveGlyphCache {
   /// cleared cache.
   public func removeAll() {
     nodes.removeAll()
+    keysByDigest.removeAll()
     head = nil
     tail = nil
     totalByteCount = 0
@@ -285,27 +314,159 @@ public actor AdaptiveGlyphCache {
 
   // MARK: Internal
 
-  @discardableResult
-  func storeValidated(_ imageContent: Data, for key: Key) -> Bool {
-    invalidateInFlight(for: key)
-    return storeValidatedEntry(imageContent, for: key)
+  static func digest(for data: Data) -> ContentDigest {
+    ContentDigest(bytes: Data(SHA256.hash(data: data)))
+  }
+
+  func glyph(for key: Key) -> NSAdaptiveImageGlyph? {
+    guard let node = nodes[key], let glyph = node.glyph else { return nil }
+    moveToHead(key)
+    return glyph
+  }
+
+  func glyphEntry(for key: Key) -> GlyphEntryHit? {
+    guard let node = nodes[key], let glyph = node.glyph else { return nil }
+    moveToHead(key)
+    return GlyphEntryHit(data: node.data, glyph: glyph)
+  }
+
+  func attributedString(for key: Key) -> AttributedString? {
+    guard let node = nodes[key], let attributedString = node.attributedString else {
+      return nil
+    }
+    moveToHead(key)
+    return attributedString
+  }
+
+  func validatedEntry(
+    matching imageContent: Data,
+    digest: ContentDigest
+  ) -> ValidatedEntryHit? {
+    guard let candidateKeys = keysByDigest[digest] else { return nil }
+    var bestKey: Key?
+    var bestNode: CacheNode?
+    var bestScore = -1
+
+    for key in candidateKeys {
+      guard let node = nodes[key], node.data == imageContent else { continue }
+      let score: Int =
+        if node.attributedString != nil {
+          2
+        } else if node.glyph != nil {
+          1
+        } else {
+          0
+        }
+      if score > bestScore {
+        bestScore = score
+        bestKey = key
+        bestNode = node
+        if score == 2 { break }
+      }
+    }
+
+    guard let matchedKey = bestKey, let matchedNode = bestNode else { return nil }
+    moveToHead(matchedKey)
+    return ValidatedEntryHit(
+      key: matchedKey,
+      glyph: matchedNode.glyph,
+      attributedString: matchedNode.attributedString)
+  }
+
+  func attachGlyph(
+    _ glyph: NSAdaptiveImageGlyph,
+    for key: Key,
+    matching data: Data
+  ) {
+    guard var node = nodes[key], node.data == data else { return }
+    if node.glyph == nil {
+      node.glyph = glyph
+      nodes[key] = node
+    }
+  }
+
+  func attachAttributedString(
+    _ attributedString: AttributedString,
+    for key: Key,
+    matching data: Data
+  ) {
+    guard var node = nodes[key], node.data == data else { return }
+    if node.attributedString == nil {
+      node.attributedString = attributedString
+      nodes[key] = node
+    }
+  }
+
+  func attachParsedArtifacts(
+    glyph: NSAdaptiveImageGlyph,
+    attributedString: AttributedString,
+    for key: Key,
+    matching data: Data
+  ) {
+    guard var node = nodes[key], node.data == data else { return }
+    var modified = false
+    if node.glyph == nil {
+      node.glyph = glyph
+      modified = true
+    }
+    if node.attributedString == nil {
+      node.attributedString = attributedString
+      modified = true
+    }
+    if modified {
+      nodes[key] = node
+    }
   }
 
   @discardableResult
-  private func storeValidatedEntry(_ imageContent: Data, for key: Key) -> Bool {
+  func storeValidated(
+    _ imageContent: Data,
+    digest: ContentDigest? = nil,
+    glyph: NSAdaptiveImageGlyph? = nil,
+    attributedString: AttributedString? = nil,
+    for key: Key
+  ) -> Bool {
+    invalidateInFlight(for: key)
+    return storeValidatedEntry(
+      imageContent,
+      digest: digest,
+      glyph: glyph,
+      attributedString: attributedString,
+      for: key)
+  }
+
+  @discardableResult
+  private func storeValidatedEntry(
+    _ imageContent: Data,
+    digest: ContentDigest? = nil,
+    glyph: NSAdaptiveImageGlyph? = nil,
+    attributedString: AttributedString? = nil,
+    for key: Key
+  ) -> Bool {
     guard countLimit > 0, imageContent.count <= totalByteLimit else {
       removeNode(for: key)
       return false
     }
 
+    let resolvedDigest = digest ?? Self.digest(for: imageContent)
     if var existing = nodes[key] {
+      removeDigestIndex(key: key, digest: existing.digest)
       totalByteCount -= existing.data.count
       existing.data = imageContent
+      existing.digest = resolvedDigest
+      existing.glyph = glyph
+      existing.attributedString = attributedString
       nodes[key] = existing
       totalByteCount += imageContent.count
+      addDigestIndex(key: key, digest: resolvedDigest)
       moveToHead(key)
     } else {
-      insertAtHead(key: key, data: imageContent)
+      insertAtHead(
+        key: key,
+        data: imageContent,
+        digest: resolvedDigest,
+        glyph: glyph,
+        attributedString: attributedString)
     }
 
     evictIfNeeded()
@@ -514,9 +675,37 @@ public actor AdaptiveGlyphCache {
 
   // MARK: Private — LRU storage
 
-  private func insertAtHead(key: Key, data: Data) {
+  private func addDigestIndex(key: Key, digest: ContentDigest) {
+    keysByDigest[digest, default: []].append(key)
+  }
+
+  private func removeDigestIndex(key: Key, digest: ContentDigest) {
+    guard var keys = keysByDigest[digest] else { return }
+    if let index = keys.firstIndex(of: key) {
+      keys.remove(at: index)
+    }
+    if keys.isEmpty {
+      keysByDigest.removeValue(forKey: digest)
+    } else {
+      keysByDigest[digest] = keys
+    }
+  }
+
+  private func insertAtHead(
+    key: Key,
+    data: Data,
+    digest: ContentDigest,
+    glyph: NSAdaptiveImageGlyph?,
+    attributedString: AttributedString?
+  ) {
     let oldHead = head
-    nodes[key] = CacheNode(data: data, previous: nil, next: oldHead)
+    nodes[key] = CacheNode(
+      data: data,
+      digest: digest,
+      glyph: glyph,
+      attributedString: attributedString,
+      previous: nil,
+      next: oldHead)
     if let oldHead {
       nodes[oldHead]?.previous = key
     } else {
@@ -524,6 +713,7 @@ public actor AdaptiveGlyphCache {
     }
     head = key
     totalByteCount += data.count
+    addDigestIndex(key: key, digest: digest)
   }
 
   private func moveToHead(_ key: Key) {
@@ -551,6 +741,7 @@ public actor AdaptiveGlyphCache {
 
   private func removeNode(for key: Key) {
     guard let node = nodes.removeValue(forKey: key) else { return }
+    removeDigestIndex(key: key, digest: node.digest)
     totalByteCount -= node.data.count
 
     if let previous = node.previous {
