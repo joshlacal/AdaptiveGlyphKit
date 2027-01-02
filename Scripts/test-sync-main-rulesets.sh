@@ -107,14 +107,31 @@ def job_skipped_on_pull_request(job_def):
     )
 
 
+def _parse_pr_matrix_axis(value):
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        m = re.match(
+            r"^\$\{\{\s*fromJSON\(\s*github\.event_name\s*==\s*['\"]pull_request['\"]\s*&&\s*'(\[.*?\])'\s*\|\|",
+            value.strip(),
+        )
+        if m:
+            parsed = json.loads(m.group(1))
+            if isinstance(parsed, list):
+                return parsed
+    return None
+
+
 def expand_matrix_combinations(matrix_def):
     if not isinstance(matrix_def, dict):
         return []
-    axes = [
-        (k, v)
-        for k, v in matrix_def.items()
-        if k not in ("include", "exclude") and isinstance(v, list)
-    ]
+    axes = []
+    for k, v in matrix_def.items():
+        if k in ("include", "exclude"):
+            continue
+        parsed = _parse_pr_matrix_axis(v)
+        if parsed is not None:
+            axes.append((k, parsed))
     excludes = matrix_def.get("exclude") or []
     includes = matrix_def.get("include") or []
 
@@ -287,12 +304,12 @@ except AssertionError as exc:
 try:
     validate_manifest_against_workflow_checks(
         "AdaptiveGlyphKit",
-        [c for c in workflow_checks if c != "platform-matrix (visionos)"],
+        [c for c in workflow_checks if c != "platform-matrix (ios)"],
         actual_checks["AdaptiveGlyphKit"],
     )
     raise AssertionError("expected drift validator to fail on stale manifest check")
 except AssertionError as exc:
-    assert "platform-matrix (visionos)" in str(exc), str(exc)
+    assert "platform-matrix (ios)" in str(exc), str(exc)
 
 
 class MockGitHubState:

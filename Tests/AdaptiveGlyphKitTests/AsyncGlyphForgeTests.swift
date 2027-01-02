@@ -335,6 +335,8 @@ struct AsyncGlyphForgeTests {
     for task in queuedTasks {
       _ = try await task.value
     }
+  }
+
   @Test(
     "warm pre-forged makeGlyph and AttributedString hits skip validation, parsing, and bridging"
   )
@@ -1336,6 +1338,9 @@ struct AsyncGlyphForgeTests {
         #expect(!entry.isMainThread)
         #expect(entry.isOnWorkerQueue)
       }
+    }
+
+    @Test(
       "warm makeGlyph(imageData:), makeGlyph(cgImage:), and AttributedString hits skip parsing and bridging",
       .requiresHEICEncoder)
     func warmSourceImageHitsSkipParsingAndBridging() async throws {
@@ -1345,6 +1350,8 @@ struct AsyncGlyphForgeTests {
 
       // Byte-only makeImageContent stores raw bytes without parsing or bridging.
       let dataID = "warm-source-data"
+      let expectedDataID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: dataID, accessibilityDescription: "blue")
       let rawBytes = try await AdaptiveImageGlyphForge.makeImageContent(
         imageData: png,
         contentIdentifier: dataID,
@@ -1374,7 +1381,7 @@ struct AsyncGlyphForgeTests {
               maximumDimension: 128,
               cache: cache)
           }))
-      #expect(firstDataGlyph.contentIdentifier == dataID)
+      #expect(firstDataGlyph.contentIdentifier == expectedDataID)
       let firstDataGlyphSnapshot = firstDataGlyphRecorder.snapshot()
       #expect(firstDataGlyphSnapshot.stages == [.beforeSystemGlyph])
       #expect(firstDataGlyphSnapshot.ranOnMainThread[.beforeSystemGlyph] == false)
@@ -1394,7 +1401,7 @@ struct AsyncGlyphForgeTests {
               maximumDimension: 128,
               cache: cache)
           }))
-      #expect(secondDataGlyph.contentIdentifier == dataID)
+      #expect(secondDataGlyph.contentIdentifier == expectedDataID)
       #expect(secondDataGlyphRecorder.snapshot().stages.isEmpty)
 
       // First AttributedString(from:) reuses cached glyph and bridges once off @MainActor.
@@ -1437,6 +1444,8 @@ struct AsyncGlyphForgeTests {
 
       // CGImage makeGlyph caches and reuses parsed NSAdaptiveImageGlyph on warm hit.
       let cgID = "warm-source-cg"
+      let expectedCGID = try AdaptiveImageGlyphForge.resolvedContentIdentifier(
+        for: cgID, accessibilityDescription: "solid")
       let firstCGGlyph = try #require(
         await AdaptiveImageGlyphForge.makeGlyph(
           cgImage: cgImage,
@@ -1444,7 +1453,7 @@ struct AsyncGlyphForgeTests {
           accessibilityDescription: "solid",
           maximumDimension: 64,
           cache: cache))
-      #expect(firstCGGlyph.contentIdentifier == cgID)
+      #expect(firstCGGlyph.contentIdentifier == expectedCGID)
 
       let warmCGRecorder = StageRecorder()
       let secondCGGlyph = try #require(
@@ -1460,7 +1469,7 @@ struct AsyncGlyphForgeTests {
               maximumDimension: 64,
               cache: cache)
           }))
-      #expect(secondCGGlyph.contentIdentifier == cgID)
+      #expect(secondCGGlyph.contentIdentifier == expectedCGID)
       #expect(warmCGRecorder.snapshot().stages.isEmpty)
 
       // Modified valid bytes under an existing contentIdentifier miss the digest index.
@@ -1479,7 +1488,7 @@ struct AsyncGlyphForgeTests {
           operation: {
             await AdaptiveImageGlyphForge.makeGlyph(imageContent: altBytes, cache: cache)
           }))
-      #expect(modifiedGlyph.contentIdentifier == dataID)
+      #expect(modifiedGlyph.contentIdentifier == expectedDataID)
       #expect(modifiedRecorder.snapshot().stages == [.beforeValidation, .beforeSystemGlyph])
     }
   #endif

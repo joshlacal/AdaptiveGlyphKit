@@ -1,6 +1,7 @@
-import AdaptiveGlyphKit
 import Foundation
 import Testing
+
+@testable import AdaptiveGlyphKit
 
 @Suite("AdaptiveGlyphCache")
 struct AdaptiveGlyphCacheTests {
@@ -888,6 +889,8 @@ struct AdaptiveGlyphCacheTests {
     #expect(try await waiterA.value == stalePayload)
     #expect(try await waiterB.value == stalePayload)
     #expect(await cache.imageContent(for: keyB) == insertedPayload)
+  }
+
   @Test("parsed glyph and attributed string attachment keeps byte budget tied to raw HEIC bytes")
   func parsedArtifactsDoNotChangeByteBudgetAndSyncOnMutations() async throws {
     let payloadA = try validFixtureData()
