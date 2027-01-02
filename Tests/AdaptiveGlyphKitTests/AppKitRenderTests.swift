@@ -1,8 +1,7 @@
 #if os(macOS)
+  import AdaptiveGlyphKit
   import AppKit
-  import CoreGraphics
   import Testing
-  @testable import AdaptiveGlyphKit
 
   @Suite("AppKit rendering")
   @MainActor

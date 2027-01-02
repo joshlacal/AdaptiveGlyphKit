@@ -1,14 +1,16 @@
-#!/usr/bin/env swift  // Renders the README example images on macOS. Self-contained like  // generate-test-fixtures.swift: it reproduces the minimal forged content shape
-// (HEIC + TIFF DocumentName) instead of importing the package, then renders
-// real adaptive image glyphs offscreen through TextKit 2.
-//
-// usage: DEVELOPER_DIR=<Xcode> xcrun swift Scripts/generate-readme-images.swift docs/images
-
+#!/usr/bin/env swift
 import AppKit
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+
+// Renders the README example images on macOS. Self-contained like
+// generate-test-fixtures.swift: it reproduces the minimal forged content shape
+// (HEIC + TIFF DocumentName) instead of importing the package, then renders
+// real adaptive image glyphs offscreen through TextKit 2.
+//
+// usage: DEVELOPER_DIR=<Xcode> xcrun swift Scripts/generate-readme-images.swift docs/images
 
 let identifier = "adaptiveglyphkit.readme.blue-cat.v1"
 let accessibilityDescription = "A round blue cat"
@@ -24,13 +26,14 @@ enum ImageGenerationError: Error {
 
 func blueCat(size: Int) throws -> CGImage {
   guard
+    let colorSpace = CGColorSpace(name: CGColorSpace.sRGB),
     let context = CGContext(
       data: nil,
       width: size,
       height: size,
       bitsPerComponent: 8,
       bytesPerRow: size * 4,
-      space: CGColorSpaceCreateDeviceRGB(),
+      space: colorSpace,
       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
   else { throw ImageGenerationError.cannotCreateContext }
 

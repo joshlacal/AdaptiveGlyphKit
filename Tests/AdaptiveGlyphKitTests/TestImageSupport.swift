@@ -1,11 +1,11 @@
 import CoreGraphics
 
 #if !os(watchOS)
+  import AdaptiveGlyphKit
   import Foundation
   import ImageIO
   import Testing
   import UniformTypeIdentifiers
-  @testable import AdaptiveGlyphKit
 
   #if canImport(UIKit)
     import UIKit

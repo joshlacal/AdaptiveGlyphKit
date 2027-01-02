@@ -1,8 +1,7 @@
+import AdaptiveGlyphKit
 import CoreGraphics
 import ImageIO
 import Testing
-
-@testable import AdaptiveGlyphKit
 
 #if !os(watchOS)
   @Suite("Sizing & transparency")
