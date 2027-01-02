@@ -14,7 +14,7 @@ runs:
           | (last // {})
           | .identifier // empty')
         test -n "$runtime"
-        udid="$(bash Scripts/select-watch-simulator.sh "$runtime")"
+        udid="$(bash Scripts/select-platform-simulator.sh "$runtime" 'Apple Watch')"
         test -n "$udid"
         /usr/bin/xcodebuild test \
           -scheme AdaptiveGlyphKit \

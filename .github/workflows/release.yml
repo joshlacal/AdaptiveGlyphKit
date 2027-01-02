@@ -68,7 +68,7 @@ jobs:
           /usr/bin/xcrun simctl list runtimes
           /usr/bin/xcrun simctl list runtimes | grep -F 'watchOS 11.0'
           WATCH_RUNTIME_ID=com.apple.CoreSimulator.SimRuntime.watchOS-11-0
-          WATCH_UDID="$(bash Scripts/select-watch-simulator.sh "$WATCH_RUNTIME_ID")"
+          WATCH_UDID="$(bash Scripts/select-platform-simulator.sh "$WATCH_RUNTIME_ID" 'Apple Watch')"
           test -n "$WATCH_UDID"
           /usr/bin/xcodebuild test \
             -scheme AdaptiveGlyphKit \
